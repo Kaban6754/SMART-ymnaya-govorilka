@@ -18,9 +18,9 @@ Your text appears in the active application.
 [![GPU](https://img.shields.io/badge/ENGINE-TINYASR%20CPU%20%7C%20WHISPER%20VULKAN-F59E0B?style=for-the-badge)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/tree/main/native)
 [![Privacy](https://img.shields.io/badge/PRIVACY-LOCAL%20RECOGNITION-22C55E?style=for-the-badge)](#privacy)
 
-### [⬇ Download SMART 1.5.0 Rust for Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-setup-win-x64.exe)
+### [⬇ Download SMART 1.5.0 — Dark Installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0.1/SMART-1.5.0.1-rust-setup-win-x64.exe)
 
-[Release & SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.5.0) · ~42 MB · VM verified · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip) · [Changelog](CHANGELOG.md).
+[Installer revision & SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.5.0.1) · ~42 MB · VM verified · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip) · [Changelog](CHANGELOG.md).
 
 **Previous Rust:** [PHOENIX 1.4.9.0](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.9.0). **Legacy Python edition:** [v1.4.8 installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe) (91.1 MB) retained separately.
 
@@ -71,9 +71,15 @@ Tested on **AMD Radeon RX 7700 XT**: an 11-second English clip was recognized in
 
 </details>
 
+## Dark setup
+
+![Actual English SMART dark installer](docs/installer-1.5.0.1/english-welcome.png)
+
+Installer 1.5.0.1 is a themed revision with byte-identical SMART 1.5.0 application files. Tested on clean install and upgrade.
+
 ## Quick start
 
-**Recommended: [download the Rust 1.5.0 Windows installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-setup-win-x64.exe).**
+**Recommended: [download the Rust 1.5.0 Windows installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0.1/SMART-1.5.0.1-rust-setup-win-x64.exe).**
 
 Close previous SMART instances, run the installer, open SMART, select your microphone and hotkey, then save. Version 1.5 uses a separate settings profile; old settings and optional downloaded models remain. The installer is unsigned; verify the checksum. Default TinyASR is bundled and ready offline; optional Whisper Turbo needs a separate download.
 

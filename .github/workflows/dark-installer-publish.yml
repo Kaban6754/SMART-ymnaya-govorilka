@@ -1,0 +1,58 @@
+name: Publish verified SMART dark installer
+on:
+  push:
+    branches:
+      - release/1.5.0.1-dark-installer
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'Kaban6754/SMART-ymnaya-govorilka' && github.ref == 'refs/heads/release/1.5.0.1-dark-installer'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm exact build and both independent acceptance jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52738852571" | jq -e '.conclusion=="success" and .head_sha=="970d824d460eb05285262c29d2c75f75f37eae70"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52738852571/jobs" | jq -e '[.jobs[] | select(.name | startswith("acceptance"))] | length==2 and all(.conclusion=="success")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18233919678" | jq -e '.name=="SMART-dark-installer-build" and .digest=="sha256:db2e8a0e139374fa6a1450b69c950dc58c197a892c75e84074a5295fee87f9b6" and .workflow_run.head_sha=="3a89f6c6ae854997ada392cda220c4619c602d5d"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: SMART-dark-installer-build
+          path: release-bundle
+          run-id: 52738407972
+          github-token: ${{ github.token }}
+      - name: Publish only byte-identical accepted installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=rust-1.5.0.1
+          setup=SMART-1.5.0.1-rust-setup-win-x64.exe
+          sums=SMART-1.5.0.1-rust-SHA256SUMS.txt
+          cd release-bundle
+          echo "dcc0b858076528703de2214c1bbbff75358425f8ee84396b58fc8da35406f654  $setup" | sha256sum -c -
+          sha256sum --strict -c "$sums"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo 'Release exists; refusing overwrite'; exit 1; fi
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then echo 'Tag exists; refusing overwrite'; exit 1; fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title 'SMART 1.5.0.1 — Dark Installer' --notes-file ../native/RELEASE-INSTALLER-1.5.0.1.md "$setup" "$sums"
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$tag" '[.[] | select(.tag_name==$tag and .draft)]|if length==1 then .[0] else error("Expected one exact draft") end')
+          [[ $(jq -r '.target_commitish' <<<"$draft") == "$GITHUB_SHA" ]]
+          [[ $(jq '.assets | length' <<<"$draft") -eq 2 ]]
+          for f in "$setup" "$sums"; do
+            sha=$(sha256sum "$f"|cut -d' ' -f1); size=$(stat -c%s "$f")
+            jq -e --arg n "$f" --arg digest "sha256:$sha" --argjson size "$size" '.assets | any(.name==$n and .digest==$digest and .size==$size and .state=="uploaded")' <<<"$draft" >/dev/null
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest=false
+          public=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          jq -e --arg t "$tag" '.draft==false and .prerelease==false and .tag_name==$t and (.assets | length)==2' <<<"$public" >/dev/null
+          echo "Published $(jq -r .html_url <<<"$public")"

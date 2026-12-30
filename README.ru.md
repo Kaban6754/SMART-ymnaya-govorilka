@@ -18,9 +18,9 @@
 [![GPU](https://img.shields.io/badge/ENGINE-TINYASR%20CPU%20%7C%20WHISPER%20VULKAN-F59E0B?style=for-the-badge)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/tree/main/native)
 [![Privacy](https://img.shields.io/badge/PRIVACY-LOCAL%20RECOGNITION-22C55E?style=for-the-badge)](#приватность)
 
-### [⬇ Скачать SMART 1.5.0 Rust для Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-setup-win-x64.exe)
+### [⬇ Скачать SMART 1.5.0 — тёмный установщик](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0.1/SMART-1.5.0.1-rust-setup-win-x64.exe)
 
-[Релиз и SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.5.0) · ~42 МБ · проверено на двух Windows VM · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip) · [Ченджлог](CHANGELOG.md).
+[Ревизия установщика и SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.5.0.1) · ~42 МБ · проверено на двух Windows VM · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip) · [Ченджлог](CHANGELOG.md).
 
 **Предыдущая Python-версия:** [установщик v1.4.8](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe) (91,1 МБ) сохранён отдельно.
 
@@ -42,6 +42,12 @@
 - **Новый интерфейс:** General, Output, History и Labs; удержание, переключение и двойное нажатие своей клавиши.
 - **Локальная история и профили приложений:** история выключена по умолчанию, доступны срок хранения и подстановки.
 - **Проверка на виртуалках:** реальный интерфейс, виртуальный микрофон, распознавание, вставка, отмена и автоязык на Windows Server 2022 и 2025.
+
+## Тёмный установщик
+
+![Тёмный установщик SMART](docs/installer-1.5.0.1/russian-welcome.png)
+
+Ревизия 1.5.0.1 меняет только оформление установщика: внутри те же проверенные файлы SMART 1.5.0.
 
 <details><summary>Дополнительные скриншоты настроек</summary>
 
@@ -78,7 +84,7 @@
 
 Перед обновлением закрой предыдущую SMART. Настройки 1.5 хранятся отдельно, старые профили сохраняются. Установщик не подписан; проверь SHA-256.
 
-**Рекомендуемый вариант — [установщик Windows 1.5.0 Rust](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-setup-win-x64.exe).**
+**Рекомендуемый вариант — [установщик Windows 1.5.0 Rust](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0.1/SMART-1.5.0.1-rust-setup-win-x64.exe).**
 
 Запусти установщик, открой SMART, выбери микрофон и горячую клавишу и нажми **Сохранить**. TinyASR уже в установщике; Whisper скачивается отдельно.
 
