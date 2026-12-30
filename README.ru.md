@@ -17,6 +17,8 @@
 
 [Релиз и SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/v1.4.8) · 91,1 МБ · 32 теста прошли в GitHub Actions.
 
+**Экспериментальная версия:** [Rust 1.5.0 Preview](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-preview-1.5.0) · [Скачать ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-preview-1.5.0/SMART-1.5.0-rust-preview-win-x64.zip) · Telegram TinyASR (CPU, офлайн, RU/EN/UK; модели скачиваются отдельно).
+
 [Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Участники](#участники)
 
 </div>
