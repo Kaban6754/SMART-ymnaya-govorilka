@@ -99,7 +99,7 @@ fn live_gui_roundtrip() {
         let hwnd=CreateWindowExW(0,wide("EDIT").as_ptr(),wide("").as_ptr(),WS_POPUP|WS_VISIBLE|WS_BORDER|ES_MULTILINE as u32,100,100,600,200,0,0,GetModuleHandleW(null()),null());
         assert_ne!(hwnd,0); let _w=Window(hwnd);
         ShowWindow(hwnd,SW_SHOWNORMAL); SetForegroundWindow(hwnd); SetFocus(hwnd);
-        for (binding,vk) in [(0,VK_RCONTROL),(5,VK_F7)] {
+        for (binding,vk) in [(5,VK_F7),(0,VK_RCONTROL)] {
             fs::write(settings.join("settings.ini"),format!("hotkey={binding}\ncustom_key={VK_F7}\ncustom_mods=0\nlanguage=0\nmicrophone={mic}\nshow_on_start=0\nalways_pill=1\nbeeps=0\nbackend=0\n")).unwrap();
             let mut child=App(Command::new(&app).env("LOCALAPPDATA",&home).env_remove("SMART_NATIVE_HOME").spawn().unwrap());
             assert!(wait_for(Duration::from_secs(15),|| FindWindowW(wide("SmartGovorilkaOverlay150Dev").as_ptr(),null())!=0),"app did not open");
