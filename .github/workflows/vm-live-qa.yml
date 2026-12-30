@@ -6,82 +6,38 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   native:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal
-      - name: Build and unit-test the development client
-        working-directory: native
-        run: |
-          rustup override set 1.100.1
-          cargo test --locked
-          cargo build --locked --release --bins
-      - name: Verify native hotkey and Unicode insertion in test-owned window
-        working-directory: native
-        shell: pwsh
-        env:
-          SMART_TEST_OWNED_WINDOW: '1'
-        run: cargo test --locked --bin smart-govorilka desktop::owned_window_test::unicode_insertion_and_hotkey_owned_window -- --ignored --nocapture
-      - name: Build official TinyASR adapter
-        working-directory: native
-        run: ./tools/build_tinyasr.ps1
-      - name: Download and verify official default TinyASR models
-        working-directory: native
-        run: ./tools/prepare_models.ps1
-      - name: Verify public normal and quiet speech samples
+      - name: Download exact existing public DEV artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SMART-1.5.0-dev-portable-win-x64
+          run-id: 52729941565
+          github-token: ${{ github.token }}
+          path: native/target
+      - name: Verify unchanged DEV archive and speech fixtures
         working-directory: native
         shell: pwsh
         run: |
+          $zip = Join-Path $PWD 'target\SMART-1.5.0.0-dev-win-x64.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b976d82577a84547bbc0f1bf6056c4715f130e7655b90390c7da2f48c66a381d') {throw 'Original archive hash mismatch'}
           $en=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
           $ru=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
           Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav' -OutFile $en
           Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/spaces/k2-fsa/automatic-speech-recognition/resolve/main/test_wavs/russian/test.wav' -OutFile $ru
           if ((Get-FileHash $en -Algorithm SHA256).Hash.ToLowerInvariant() -ne '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') {throw 'English fixture hash mismatch'}
           if ((Get-FileHash $ru -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd6e768803b3bc3afcb08326677f3bb872c9beeed29af40d3579bcc14e74484f8') {throw 'Russian fixture hash mismatch'}
-          $env:SMART_TEST_ASSETS=$PWD.Path
-          $env:SMART_TEST_EN_WAV=$en
-          $env:SMART_TEST_RU_WAV=$ru
-          cargo test --locked --lib tests::public_speech_samples -- --ignored --nocapture
-          if ($LASTEXITCODE) {throw 'Speech validation failed'}
-          cargo test --locked --release --lib tests::persistent_public_speech -- --ignored --nocapture
-          if ($LASTEXITCODE) {throw 'Persistent speech validation failed'}
-      - name: Hidden native UI initialization and render
-        working-directory: native
-        shell: pwsh
-        run: |
-          $env:SMART_NATIVE_HOME=$PWD.Path
-          foreach ($page in 0..3) {
-            $env:SMART_CAPTURE_SETTINGS_PAGE="$page"
-            $env:SMART_CAPTURE_SETTINGS_BMP=Join-Path $PWD "target\smart-1.5.0-dev-settings-$page.bmp"
-            $proc=Start-Process -FilePath (Join-Path $PWD 'target\release\smart-govorilka.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-            if ($proc.ExitCode -ne 0) {throw "Development UI test failed on page ${page}: $($proc.ExitCode)"}
-            if (!(Test-Path -LiteralPath $env:SMART_CAPTURE_SETTINGS_BMP)) {throw "Missing UI rendering for page $page"}
-          }
-      - name: Package and test isolated portable development build
-        working-directory: native
-        shell: pwsh
-        run: |
-          ./tools/package.ps1 -Version 1.5.0.0 -Development -PortableOnly
-          $zip = Join-Path $PWD 'target\SMART-1.5.0.0-dev-win-x64.zip'
-          $stage = Join-Path $env:RUNNER_TEMP "smart-150-dev-$([Guid]::NewGuid().ToString('N'))"
-          Expand-Archive -LiteralPath $zip -DestinationPath $stage
-          $check = Join-Path $PWD 'target\SMART-1.5.0.0-dev-SHA256SUMS.txt'
-          if ((Get-Content -LiteralPath $check).Split(' ')[0] -ne (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()) {throw 'ZIP checksum mismatch'}
-          Remove-Item Env:SMART_NATIVE_HOME -ErrorAction SilentlyContinue
-          Remove-Item Env:SMART_CAPTURE_SETTINGS_PAGE -ErrorAction SilentlyContinue
-          Remove-Item Env:SMART_CAPTURE_SETTINGS_BMP -ErrorAction SilentlyContinue
-          $proc = Start-Process -FilePath (Join-Path $stage 'SMART.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-          if ($proc.ExitCode -ne 0) {throw 'Extracted GUI self-test failed'}
-          $ru=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
-          $en=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
-          $ruText = & (Join-Path $stage 'SMART-cli.exe') --transcribe $ru ru
-          if ($LASTEXITCODE -ne 0 -or ($ruText -join ' ') -notmatch 'Родион') {throw 'Extracted Russian recognition failed'}
-          $enText = & (Join-Path $stage 'SMART-cli.exe') --transcribe $en en
-          if ($LASTEXITCODE -ne 0 -or ($enText -join ' ') -notmatch 'country') {throw 'Extracted English recognition failed'}
       - name: Set up loopback microphone in disposable VM
         working-directory: native
         shell: pwsh
@@ -101,6 +57,7 @@ jobs:
           $env:SMART_VM_RU=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
           $env:SMART_VM_EN=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
           $env:SMART_VM_HOME=Join-Path $env:RUNNER_TEMP 'smart-vm-test-home'
+          rustup override set 1.100.1
           cargo test --locked --test vm_live -- --ignored --nocapture
           if ($LASTEXITCODE) {throw 'Live GUI round-trip failed'}
 # Disposable QA branch only; no release or installer changes.

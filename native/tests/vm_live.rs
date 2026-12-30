@@ -5,6 +5,8 @@ use std::{fs, path::{Path, PathBuf}, process::{Child, Command}, ptr::null,
 use windows_sys::Win32::{Foundation::*, Media::Audio::*, System::LibraryLoader::*,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 use smart_govorilka::parse_wav;
+#[path = "../src/microphone.rs"]
+mod microphone;
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
 fn name(s: &[u16]) -> String { String::from_utf16_lossy(&s[..s.iter().position(|&x| x == 0).unwrap_or(s.len())]) }
 unsafe fn pump() {
@@ -78,6 +80,18 @@ fn live_gui_roundtrip() {
     let diag=settings.join("last-dictation.txt");
     unsafe {
         let (mic,play)=devices();
+        for device in [mic, u32::MAX] {
+            eprintln!("format probe device {device}: {:?}",microphone::probe_formats(device));
+            match microphone::Recorder::start(device) {
+                Ok(mut r) => {
+                    let until=Instant::now()+Duration::from_secs(1);
+                    while Instant::now()<until { r.collect(true).unwrap(); thread::sleep(Duration::from_millis(20)); }
+                    let samples=r.try_finish().unwrap();
+                    eprintln!("standalone mic {device}: {} samples",samples.len());
+                }
+                Err(e)=>eprintln!("standalone mic {device}: {e}")
+            }
+        }
         let hwnd=CreateWindowExW(0,wide("EDIT").as_ptr(),wide("").as_ptr(),WS_POPUP|WS_VISIBLE|WS_BORDER|ES_MULTILINE as u32,100,100,600,200,0,0,GetModuleHandleW(null()),null());
         assert_ne!(hwnd,0); let _w=Window(hwnd);
         ShowWindow(hwnd,SW_SHOWNORMAL); SetForegroundWindow(hwnd); SetFocus(hwnd);
