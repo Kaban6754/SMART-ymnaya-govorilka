@@ -129,9 +129,17 @@ fn live_gui_roundtrip() {
             let _=fs::remove_file(&diag); key(hwnd,vk,false);
             let started=wait_for(Duration::from_secs(4),||report(&diag).contains("outcome=recording"));
             if !started { key(hwnd,vk,true); panic!("cancel case did not start"); }
-            key(hwnd,VK_ESCAPE,false); wait_for(Duration::from_millis(220),||false);
+            key(hwnd,VK_ESCAPE,false);
+            // Ctrl+Esc is a Windows system shortcut (Start menu), so target_changed
+            // is also a correct safe cancellation for the default Ctrl binding.
+            let cancelled=wait_for(Duration::from_secs(3),|| {
+                let r=report(&diag);
+                r.contains("outcome=escape_cancelled") || (binding==0 && r.contains("outcome=target_changed"))
+            });
             key(hwnd,VK_ESCAPE,true); key(hwnd,vk,true);
-            assert!(wait_for(Duration::from_secs(3),||report(&diag).contains("outcome=escape_cancelled")));
+            wait_for(Duration::from_millis(400),||false);
+            eprintln!("cancel binding {binding}: {}",report(&diag));
+            assert!(cancelled,"cancel did not report a safe outcome: {}",report(&diag));
             assert!(edit_text(hwnd).is_empty(),"cancel inserted text");
             println!("binding {binding}: cancellation passed");
             child.0.kill().unwrap(); child.0.wait().unwrap();
