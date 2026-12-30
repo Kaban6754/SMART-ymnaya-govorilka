@@ -15,10 +15,12 @@ if ($LASTEXITCODE) { throw 'TinyASR revision checkout failed' }
 if ((git -C $source rev-parse HEAD) -ne $revision) { throw 'TinyASR source revision mismatch' }
 New-Item -ItemType Directory -Force "$source\src\bin" | Out-Null
 Copy-Item "$PSScriptRoot\smart_tinyasr.rs" "$source\src\bin\smart_tinyasr.rs"
+# Pinned upstream has no checked-in lockfile and no dependencies; generate it offline first.
+cargo generate-lockfile --manifest-path "$source\Cargo.toml" --offline
+if ($LASTEXITCODE) { throw 'TinyASR lockfile generation failed' }
 cargo build --manifest-path "$source\Cargo.toml" --locked --release --bin smart_tinyasr
 if ($LASTEXITCODE) { throw 'TinyASR build failed' }
 Copy-Item "$source\target\release\smart_tinyasr.exe" $destination
 Copy-Item "$source\LICENSE" "$destination\LICENSE-TinyASR.txt"
 & "$destination\smart_tinyasr.exe" --version
 if ($LASTEXITCODE) { throw 'TinyASR runtime test failed' }
-
