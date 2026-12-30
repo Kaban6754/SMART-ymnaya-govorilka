@@ -62,8 +62,9 @@ if ($mp.LetAppsAccessMicrophone -eq 2 -or $mp.LetDesktopAppsAccessMicrophone -eq
 foreach($path in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone','HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged','HKLM:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone')) {
   $consent=(Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue).Value
   Write-Host "Virtual mic consent $path = $consent"
-  if($consent -eq 'Deny' -and $path.StartsWith('HKCU:')) {
-    Set-ItemProperty -LiteralPath $path -Name 'Value' -Value 'Allow'
+  if(($consent -eq 'Deny' -or [string]::IsNullOrEmpty($consent)) -and $path.StartsWith('HKCU:')) {
+    New-Item -Path $path -Force | Out-Null
+    New-ItemProperty -LiteralPath $path -Name 'Value' -Value 'Allow' -PropertyType String -Force | Out-Null
     Write-Host 'Granted local virtual microphone consent in this disposable user account.'
   }
 }
