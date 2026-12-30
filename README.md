@@ -26,9 +26,9 @@ Your text appears in the active application.
 
 [Features](#features) · [Quick start](#quick-start) · [Settings](#settings) · [Credits](#credits) · [Website](https://kaban6754.github.io/SMART-ymnaya-govorilka/en.html)
 
-![Legacy SMART compact dictation overlay](preview.png)
+![SMART 1.5 settings dashboard](docs/1.5.0/general.png)
 
-*Previous Python interface shown for reference.*
+*Actual SMART 1.5.0 release screenshot.*
 
 </div>
 
@@ -92,9 +92,9 @@ You can also click the floating overlay to start recording and press its white s
 
 <div align="center">
 
-<img src="docs/1.5.0/general.png" alt="Actual SMART settings: hotkeys, microphone, models and language" width="460">
+<img src="docs/1.5.0/output.png" alt="Actual SMART settings: hotkeys, microphone, models and language" width="460">
 
-*Actual 1.5 dashboard render (development screenshot; release layout unchanged).*
+*Actual 1.5.0 text output settings.*
 
 </div>
 
