@@ -2,88 +2,90 @@
 
 # SMART ymnaya govorilka
 
-**Говори, а не печатай.**
+**English** · [Русский](README.ru.md)
 
-Локальный голосовой ввод для Windows — нажал клавишу, сказал, отпустил.
-Текст появляется в твоём активном приложении.
+**Speak, don't type.**
 
-![SMART — компактная панель диктовки и её состояния](preview.png)
+Local voice typing for Windows: hold a key, speak, release.  
+Your text appears in the active application.
+
+![SMART's compact dictation overlay and its states](preview.png)
 
 **WINDOWS 10/11** · **RU / EN** · **AMD / NVIDIA / INTEL** · **LOCAL WHISPER**
 
-### [⬇ Скачать SMART v1.4.8 для Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe)
+### [⬇ Download SMART v1.4.8 for Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe)
 
-[Релиз и SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/v1.4.8) · 91,1 МБ · 32 теста прошли в GitHub Actions.
+[Release & SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/v1.4.8) · 91.1 MB · 32 tests passed in GitHub Actions.
 
-[Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Участники](#участники)
+[Features](#features) · [Quick start](#quick-start) · [Settings](#settings) · [Credits](#credits) · [Website](https://kaban6754.github.io/SMART-ymnaya-govorilka/en.html)
 
 </div>
 
 ---
 
-## Возможности
+## Features
 
-**Никаких больших окон во время диктовки.** Только компактная плавающая панель: волна голоса, таймер записи, состояние распознавания.
+**No oversized windows while you're dictating.** A compact floating overlay shows your audio waveform, recording timer and recognition state.
 
 | | |
 | --- | --- |
-| **⌨️ Два языка, одна клавиша** | Раскладка активного окна определяет язык: RU — русский, EN — английский. |
-| **🎙️ Голос вместо клавиатуры** | Зажми правый Ctrl, произнеси фразу и отпусти — текст вставится в активное поле. |
-| **⚡ AMD тоже в деле** | Whisper.cpp Vulkan на совместимых видеокартах AMD и Intel; CUDA для NVIDIA. |
-| **🔒 Локальное распознавание** | Запись не отправляется в облако. Интернет нужен для первой загрузки модели и runtime. |
-| **🛠️ Твой рабочий процесс** | Настраиваемая горячая клавиша, запись по удержанию или переключению, выбор микрофона и модели. |
+| **⌨️ Two languages, one hotkey** | The target window's keyboard layout selects Russian or English recognition. |
+| **🎙️ Talk instead of typing** | Hold Right Ctrl, say your phrase and release to insert the text into the active field. |
+| **⚡ AMD support** | Whisper.cpp Vulkan for compatible AMD and Intel GPUs; CUDA for NVIDIA. |
+| **🔒 Local speech recognition** | Audio stays on your device. Internet access is required for the initial model/runtime download. |
+| **🛠️ Flexible workflow** | Configurable hotkey, hold or toggle mode, microphone and model selection. |
 
-### Ускорение распознавания
+### Recognition acceleration
 
-| Режим | Подходит для |
+| Mode | Recommended for |
 | --- | --- |
-| **Авто** | Автоматический выбор подходящего GPU с переходом на CPU при ошибке. |
-| **GPU Vulkan** | AMD Radeon, Intel и совместимые Vulkan-устройства. |
-| **CUDA** | NVIDIA с совместимым CUDA-окружением. |
-| **CPU** | Компьютеры без поддерживаемого GPU. |
+| **Auto** | Automatically select a supported GPU with CPU fallback. |
+| **GPU Vulkan** | AMD Radeon, Intel and compatible Vulkan devices. |
+| **CUDA** | NVIDIA GPUs with a compatible CUDA environment. |
+| **CPU** | Systems without a supported GPU. |
 
-Проверено на **AMD Radeon RX 7700 XT**: английский тестовый фрагмент длительностью 11 секунд распознан за 7,4 секунды вместе с загрузкой модели. Это результат одного теста, не гарантия скорости на любом ПК.
+Tested on **AMD Radeon RX 7700 XT**: an 11-second English clip was recognized in 7.4 seconds including model loading. This is a single test, not a universal performance guarantee.
 
-## Быстрый старт
+## Quick start
 
-**Рекомендуемый вариант — [готовый установщик Windows v1.4.8](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe).**
+**Recommended: [download the Windows v1.4.8 installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe).**
 
-Запусти `SMARTYmnayaGovorilka_Setup.exe`, выбери папку установки и открой SMART. Выбор модели и загрузка runtime при первом запуске происходят в приложении.
+Run `SMARTYmnayaGovorilka_Setup.exe`, choose an installation folder and open SMART. The app downloads the selected runtime and model on first use.
 
-**Запуск из исходников** (альтернативный способ):
+**Run from source** (alternative):
 
-1. Установи Python 3.11+ и скачай исходники этого форка.
-2. Запусти `scripts/install_dev.bat` для подготовки окружения.
-3. Открой **`Запустить SMART ymnaya govorilka.vbs`**.
-4. Поставь курсор в поле ввода, зажми <kbd>Right Ctrl</kbd>, продиктуй фразу и отпусти.
+1. Install Python 3.11+ and download this fork.
+2. Run `scripts/install_dev.bat` to prepare the environment.
+3. Open **`Запустить SMART ymnaya govorilka.vbs`** (Launch SMART).
+4. Place the cursor in a text field, hold <kbd>Right Ctrl</kbd>, speak and release.
 
-Также можно начать запись нажатием на плавающую панель и завершить белой кнопкой остановки.
+You can also click the floating overlay to start recording and press its white stop button to finish.
 
-> Для AMD/Intel выбери **Авто** или **GPU Vulkan**. При первом запуске будут загружены runtime whisper.cpp и модель (large-v3-turbo Q5 ≈ 547 МБ). После каждой Vulkan-диктовки видеопамять освобождается.
+> For AMD/Intel, select **Auto** or **GPU Vulkan**. On the first run, Whisper.cpp runtime and the model will be downloaded (large-v3-turbo Q5 ≈ 547 MiB). Vulkan video memory is released after each dictation.
 
-## Настройки
+## Settings
 
 <div align="center">
 
-<img src="settings-preview.png" alt="Реальный интерфейс настроек: горячие клавиши, микрофон, модели и язык" width="460">
+<img src="settings-preview.png" alt="Actual SMART settings: hotkeys, microphone, models and language" width="460">
 
-*Скриншоты настоящих виджетов приложения, отрисованные без записи с микрофона.*
+*Screenshots show real application widgets in the Russian interface, rendered without microphone access. English and Russian speech recognition are supported.*
 
 </div>
 
-- Плавающую панель можно перемещать мышью.
-- Правый клик открывает настройки и быстрые действия.
-- Язык можно закрепить вручную либо автоматически определять по раскладке.
-- В меню доступны выбор модели и режим работы GPU/CPU.
+- Drag the floating overlay to move it.
+- Right-click to open settings and quick actions.
+- Set a recognition language manually or use keyboard-layout detection.
+- Choose your model and GPU/CPU mode.
 
-## Приватность
+## Privacy
 
-Аудио распознаётся локально. Vulkan использует временный WAV, автоматически удаляемый после распознавания. [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) загружается с проверкой SHA-256. Установщик релиза проверяет обновления в репозитории SMART; исходная версия без сборки использует отключённый автообновитель. Исходная установка VoiceType и её настройки не меняются.
+Audio is processed locally. Vulkan uses a temporary WAV file that is deleted after recognition. The [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) is downloaded with SHA-256 verification. The release installer checks SMART's repository for updates; the unbuilt source version keeps its updater disabled. The original VoiceType installation and settings are unaffected.
 
-## Участники
+## Credits
 
-- **[Kaban6754](https://github.com/Kaban6754)** — **Lead Developer & Prompt Engineer**. Создатель SMART, определяет концепцию, архитектуру, функциональность и направление разработки.
-- **Щебень (AI)** — дизайн панели, режим RU/EN по раскладке, GPU Vulkan, тесты и оформление.
-- **[Fobrog](https://github.com/Fobrog)** — автор оригинального [VoiceType](https://github.com/Fobrog/VoiceType), на основе которого создан этот форк.
+- **[Kaban6754](https://github.com/Kaban6754)** — **Lead Developer & Prompt Engineer**, SMART's creator and project lead, defining the concept, architecture and features.
+- **Щебень (AI)** — overlay design, RU/EN keyboard-layout mode, Vulkan support, testing and documentation.
+- **[Fobrog](https://github.com/Fobrog)** — creator of the original [VoiceType](https://github.com/Fobrog/VoiceType), the foundation of this fork.
 
-SMART — независимый форк, вдохновлённый компактным интерфейсом Skydive. Проект не связан с OpenAI и не использует его фирменные ресурсы.
+SMART is an independent fork inspired by Skydive's compact interface. It is not affiliated with OpenAI and does not use OpenAI's branding.
