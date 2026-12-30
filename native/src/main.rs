@@ -1,44 +1,24 @@
-use smart_govorilka::{parse_wav, Engine};
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use smart_govorilka::Engine;
 use std::path::PathBuf;
+#[cfg(windows)]
+mod config;
 #[cfg(windows)]
 mod desktop;
 fn run() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
-    let first = args.next().unwrap_or_default();
     let base = std::env::var_os("SMART_NATIVE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
+        .unwrap_or(
             std::env::current_exe()
-                .unwrap()
+                .map_err(|e| e.to_string())?
                 .parent()
-                .unwrap()
-                .to_path_buf()
-        });
+                .ok_or("Missing app directory")?
+                .to_path_buf(),
+        );
     let engine = Engine::from_base(&base);
-    if first == "--transcribe" {
-        let path = args
-            .next()
-            .ok_or("Usage: smart-govorilka --transcribe FILE.wav [language]")?;
-        let language = args
-            .next()
-            .unwrap_or("auto".into())
-            .into_string()
-            .map_err(|_| "Invalid language")?;
-        let audio = parse_wav(&std::fs::read(path).map_err(|e| e.to_string())?)?;
-        let (lang, text) = engine.transcribe(&audio, &language)?;
-        println!("{lang}\n{text}");
-        return Ok(());
-    }
-    if first == "--help" {
-        println!("SMART native 1.5.0 development preview\nHold Right Ctrl to dictate; release to insert.\n--transcribe FILE.wav [en|ru|uk|auto]\nSMART_NATIVE_HOME sets the asset root.");
-        return Ok(());
-    }
-    if !first.is_empty() {
-        return Err("Unknown argument; try --help".into());
-    }
     #[cfg(windows)]
     {
-        desktop::run(engine)
+        desktop::run(engine, &base, std::env::args().any(|a| a == "--self-test"))
     }
     #[cfg(not(windows))]
     {
@@ -47,6 +27,21 @@ fn run() -> Result<(), String> {
 }
 fn main() {
     if let Err(e) = run() {
+        #[cfg(windows)]
+        {
+            let msg: Vec<u16> = e.encode_utf16().chain(Some(0)).collect();
+            let title: Vec<u16> = "SMART".encode_utf16().chain(Some(0)).collect();
+            if !std::env::args().any(|a| a == "--self-test") {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                        0,
+                        msg.as_ptr(),
+                        title.as_ptr(),
+                        windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+                    );
+                }
+            }
+        }
         eprintln!("{e}");
         std::process::exit(1)
     }

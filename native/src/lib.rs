@@ -1,8 +1,19 @@
+pub mod whisper;
+
 use std::{
-    fs, io,
+    fs,
+    io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const MAX_SAMPLES: usize = 16_000 * 600;
+const MIN_SPEECH_SAMPLES: usize = 3_200;
+const MODEL_FILES: [&str; 3] = ["en-ru-uk.tzf", "silero_vad.onnx", "tinylid.bin"];
+const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 
 pub fn language_from_layout(layout: usize) -> &'static str {
     match layout & 0x3ff {
@@ -11,10 +22,18 @@ pub fn language_from_layout(layout: usize) -> &'static str {
         _ => "en",
     }
 }
+
 pub fn parse_wav(b: &[u8]) -> Result<Vec<f32>, String> {
     if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return Err("Not a RIFF WAV".into());
     }
+    let declared_end = (u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize)
+        .checked_add(8)
+        .ok_or("Invalid RIFF size")?;
+    if declared_end > b.len() || declared_end < 12 {
+        return Err("Truncated RIFF WAV".into());
+    }
+    let b = &b[..declared_end];
     let mut i = 12;
     let (mut fmt, mut data) = (None, None);
     while i + 8 <= b.len() {
@@ -27,52 +46,82 @@ pub fn parse_wav(b: &[u8]) -> Result<Vec<f32>, String> {
             return Err("Truncated WAV chunk".into());
         }
         match &b[i..i + 4] {
-            b"fmt " => fmt = Some(&b[i + 8..end]),
-            b"data" => data = Some(&b[i + 8..end]),
+            b"fmt " if fmt.is_none() => fmt = Some(&b[i + 8..end]),
+            b"data" if data.is_none() => data = Some(&b[i + 8..end]),
             _ => {}
         }
-        i = end + (n & 1);
+        i = end.checked_add(n & 1).ok_or("Invalid WAV padding")?;
+        if i > b.len() {
+            return Err("Truncated WAV padding".into());
+        }
+    }
+    if i != b.len() {
+        return Err("Incomplete WAV chunk header".into());
     }
     let f = fmt.ok_or("Missing format")?;
     let d = data.ok_or("Missing audio")?;
     if f.len() < 16 {
         return Err("Invalid WAV format".into());
     }
-    let kind = u16::from_le_bytes(f[..2].try_into().unwrap());
+    let mut kind = u16::from_le_bytes(f[..2].try_into().unwrap());
     let channels = u16::from_le_bytes(f[2..4].try_into().unwrap()) as usize;
     let rate = u32::from_le_bytes(f[4..8].try_into().unwrap()) as usize;
+    let align = u16::from_le_bytes(f[12..14].try_into().unwrap()) as usize;
     let bits = u16::from_le_bytes(f[14..16].try_into().unwrap()) as usize;
-    if channels == 0 || rate == 0 || !matches!((kind, bits), (1, 16) | (3, 32)) {
-        return Err("WAV must contain PCM16 or float32".into());
+    // Windows WAVE_FORMAT_EXTENSIBLE with PCM/IEEE_FLOAT subtype GUID.
+    if kind == 0xfffe {
+        if f.len() < 40
+            || u16::from_le_bytes(f[16..18].try_into().unwrap()) < 22
+            || f[26..40] != [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]
+        {
+            return Err("Unsupported WAV extensible format".into());
+        }
+        kind = u16::from_le_bytes(f[24..26].try_into().unwrap());
+    }
+    if channels == 0
+        || channels > 32
+        || !(1000..=384000).contains(&rate)
+        || !matches!((kind, bits), (1, 8 | 16 | 24 | 32) | (3, 32))
+    {
+        return Err("WAV must contain PCM8/16/24/32 or float32".into());
     }
     let frame = channels * (bits / 8);
-    if d.len() % frame != 0 {
+    if align != frame || d.len() % frame != 0 {
         return Err("Incomplete WAV frame".into());
     }
-    let mono = d
-        .chunks_exact(frame)
-        .map(|p| {
-            p.chunks_exact(bits / 8)
-                .map(|s| {
-                    if kind == 1 {
-                        i16::from_le_bytes(s.try_into().unwrap()) as f32 / 32768.0
-                    } else {
-                        f32::from_le_bytes(s.try_into().unwrap())
-                    }
-                })
-                .sum::<f32>()
-                / channels as f32
-        })
-        .collect::<Vec<_>>();
-    if mono.is_empty() || mono.iter().any(|v| !v.is_finite()) {
-        return Err("Empty or invalid WAV audio".into());
+    let frames = d.len() / frame;
+    let samples = frames as u128 * 16_000 / rate as u128;
+    if samples == 0 {
+        return Err("Empty WAV audio".into());
     }
-    // Linear resampling; primary microphone path records natively at 16 kHz.
-    let samples = (mono.len() as u128 * 16000 / rate as u128) as usize;
-    if samples > 16_000 * 600 {
+    if samples > MAX_SAMPLES as u128 {
         return Err("Audio must be at most ten minutes".into());
     }
-    Ok((0..samples)
+    let sample = |s: &[u8]| match (kind, bits) {
+        (1, 8) => (s[0] as f32 - 128.) / 128.,
+        (1, 16) => i16::from_le_bytes(s.try_into().unwrap()) as f32 / 32768.,
+        (1, 24) => (i32::from_le_bytes([0, s[0], s[1], s[2]]) >> 8) as f32 / 8388608.,
+        (1, 32) => i32::from_le_bytes(s.try_into().unwrap()) as f32 / 2147483648.,
+        (3, 32) => f32::from_le_bytes(s.try_into().unwrap()),
+        _ => unreachable!(),
+    };
+    let mut mono = Vec::with_capacity(frames);
+    for p in d.chunks_exact(frame) {
+        let mut sum = 0.0f64;
+        for s in p.chunks_exact(bits / 8) {
+            let v = sample(s);
+            if !v.is_finite() {
+                return Err("Invalid WAV sample".into());
+            }
+            sum += v.clamp(-1., 1.) as f64;
+        }
+        mono.push((sum / channels as f64) as f32);
+    }
+    if rate == 16_000 {
+        return Ok(mono);
+    }
+    // Linear resampling; primary microphone path records natively at 16 kHz.
+    Ok((0..samples as usize)
         .map(|j| {
             let x = j as f64 * rate as f64 / 16000.;
             let k = x as usize;
@@ -81,6 +130,7 @@ pub fn parse_wav(b: &[u8]) -> Result<Vec<f32>, String> {
         })
         .collect())
 }
+
 #[derive(Clone)]
 pub struct Engine {
     pub runtime: PathBuf,
@@ -93,6 +143,15 @@ impl Engine {
             models: base.join("models"),
         }
     }
+
+    /// Missing or empty assets. Checking the paths does not launch a process.
+    pub fn missing_assets(&self) -> Vec<PathBuf> {
+        std::iter::once(self.runtime.clone())
+            .chain(MODEL_FILES.iter().map(|name| self.models.join(name)))
+            .filter(|p| !p.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+            .collect()
+    }
+
     pub fn transcribe(&self, samples: &[f32], language: &str) -> Result<(String, String), String> {
         if !matches!(language, "ru" | "en" | "uk" | "auto" | "auto_all" | "ru_en") {
             return Err("Unsupported language".into());
@@ -100,26 +159,51 @@ impl Engine {
         if samples.is_empty() || samples.iter().any(|v| !v.is_finite()) {
             return Err("Empty/invalid audio".into());
         }
-        let mut path = std::env::temp_dir();
-        path.push(format!(
-            "smart-rust-{}-{}.f32",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
-        let guard = Temp(path.clone());
-        use io::Write;
-        for v in samples {
-            file.write_all(&v.to_le_bytes())
-                .map_err(|e| e.to_string())?;
+        if samples.len() > MAX_SAMPLES {
+            return Err("Audio must be at most ten minutes".into());
         }
+        let rms2 = samples
+            .iter()
+            .map(|x| (x.clamp(-1., 1.) as f64).powi(2))
+            .sum::<f64>()
+            / samples.len() as f64;
+        if samples.len() < MIN_SPEECH_SAMPLES || rms2 < 0.0015f64.powi(2) {
+            return Ok((
+                if matches!(language, "ru" | "en" | "uk") {
+                    language.into()
+                } else {
+                    String::new()
+                },
+                String::new(),
+            ));
+        }
+        let missing = self.missing_assets();
+        if !missing.is_empty() {
+            return Err(format!(
+                "Missing TinyASR assets: {}",
+                missing
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        let guard = TempDir::create()?;
+        let audio_path = guard.0.join("audio.f32");
+        let out_path = guard.0.join("stdout.txt");
+        let err_path = guard.0.join("stderr.txt");
+        let mut file = BufWriter::with_capacity(
+            64 * 1024,
+            fs::File::create(&audio_path).map_err(|e| e.to_string())?,
+        );
+        for values in samples.chunks(16_384) {
+            let bytes: Vec<u8> = values
+                .iter()
+                .flat_map(|x| x.clamp(-1., 1.).to_le_bytes())
+                .collect();
+            file.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        file.flush().map_err(|e| e.to_string())?;
         drop(file);
         let mut cmd = Command::new(&self.runtime);
         #[cfg(windows)]
@@ -127,37 +211,145 @@ impl Engine {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let output = cmd
-            .arg(self.models.join("en-ru-uk.tzf"))
-            .arg(self.models.join("silero_vad.onnx"))
-            .arg(self.models.join("tinylid.bin"))
+        cmd.arg(self.models.join(MODEL_FILES[0]))
+            .arg(self.models.join(MODEL_FILES[1]))
+            .arg(self.models.join(MODEL_FILES[2]))
             .arg(language)
-            .arg(&guard.0)
-            .output()
-            .map_err(|e| format!("TinyASR runtime unavailable: {e}"))?;
-        if !output.status.success() {
+            .arg(&audio_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(
+                fs::File::create(&out_path).map_err(|e| e.to_string())?,
+            ))
+            .stderr(Stdio::from(
+                fs::File::create(&err_path).map_err(|e| e.to_string())?,
+            ));
+        let timeout = Duration::from_secs(30 + samples.len() as u64 / 16000 * 2);
+        let status = run_with_timeout(cmd, timeout)?;
+        if !status.success() {
             return Err(format!(
-                "TinyASR: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "TinyASR ({}): {}",
+                status,
+                String::from_utf8_lossy(&read_response(&err_path)?)
             ));
         }
-        let result = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
-        let (lang, text) = result.split_once('\n').ok_or("Invalid TinyASR response")?;
-        if !matches!(lang.trim(), "ru" | "en" | "uk") {
-            return Err("Invalid language returned by TinyASR".into());
+        parse_response(&read_response(&out_path)?, language)
+    }
+}
+
+fn read_response(path: &Path) -> Result<Vec<u8>, String> {
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MAX_RESPONSE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_RESPONSE {
+        return Err("Oversized TinyASR response".into());
+    }
+    Ok(bytes)
+}
+
+fn parse_response(bytes: &[u8], requested: &str) -> Result<(String, String), String> {
+    let result = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let (lang, text) = result.split_once('\n').ok_or("Invalid TinyASR response")?;
+    let lang = lang.trim();
+    if !matches!(lang, "ru" | "en" | "uk")
+        || (matches!(requested, "ru" | "en" | "uk") && requested != lang)
+        || (requested == "ru_en" && lang == "uk")
+    {
+        return Err("Invalid language returned by TinyASR".into());
+    }
+    Ok((lang.into(), text.trim().into()))
+}
+
+fn run_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<std::process::ExitStatus, String> {
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("TinyASR runtime unavailable: {e}"))?;
+    drop(cmd); // Release parent output handles before removing the temporary directory.
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(20)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(e) => format!("TinyASR process error: {e}"),
+                    _ => format!("TinyASR timed out after {} sec", timeout.as_secs_f32()),
+                });
+            }
         }
-        Ok((lang.trim().into(), text.trim().into()))
     }
 }
-struct Temp(PathBuf);
-impl Drop for Temp {
+
+struct TempDir(PathBuf);
+impl TempDir {
+    fn create() -> Result<Self, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir();
+        for _ in 0..10 {
+            let path = root.join(format!(
+                "smart-rust-{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(TempDir(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Err("Could not create temporary audio directory".into())
+    }
+}
+impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // Only the three files created by this process; never recurse into unknown paths.
+        for name in [
+            "audio.f32",
+            "audio.wav",
+            "stdout.txt",
+            "stderr.txt",
+            "result.txt",
+        ] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
+        let _ = fs::remove_dir(&self.0);
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn wav(kind: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
+        let frame = channels * (bits / 8);
+        let mut b = b"RIFF".to_vec();
+        b.extend_from_slice(&(36 + data.len() as u32 + (data.len() as u32 & 1)).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&kind.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * frame as u32).to_le_bytes());
+        b.extend_from_slice(&frame.to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        b.extend_from_slice(data);
+        if data.len() & 1 == 1 {
+            b.push(0);
+        }
+        b
+    }
     #[test]
     fn layouts() {
         assert_eq!(language_from_layout(0x04190419), "ru");
@@ -167,12 +359,126 @@ mod tests {
     #[test]
     fn malformed() {
         assert!(parse_wav(b"RIFF").is_err());
+        let mut b = wav(1, 2, 16000, 16, &[0, 0]);
+        assert!(parse_wav(&b).is_err());
+        b.pop();
+        assert!(parse_wav(&b).is_err());
     }
     #[test]
     fn pcm_resampling() {
-        let mut b=b"RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x04\x00\x00\x00".to_vec();
-        b.extend_from_slice(&0i16.to_le_bytes());
-        b.extend_from_slice(&16384i16.to_le_bytes());
-        assert_eq!(parse_wav(&b).unwrap(), vec![0., 0.25, 0.5, 0.5]);
+        assert_eq!(
+            parse_wav(&wav(1, 1, 8000, 16, &[0, 0, 0, 64])).unwrap(),
+            vec![0., 0.25, 0.5, 0.5]
+        );
+    }
+    #[test]
+    fn stereo_and_pcm_formats() {
+        assert_eq!(
+            parse_wav(&wav(1, 2, 16000, 16, &[0, 0, 0, 64])).unwrap(),
+            vec![0.25]
+        );
+        assert_eq!(
+            parse_wav(&wav(1, 1, 16000, 8, &[128, 192, 0])).unwrap(),
+            vec![0., 0.5, -1.]
+        );
+        assert_eq!(
+            parse_wav(&wav(1, 1, 16000, 24, &[0, 0, 64, 0, 0, 128])).unwrap(),
+            vec![0.5, -1.]
+        );
+        assert_eq!(
+            parse_wav(&wav(1, 1, 16000, 32, &[0, 0, 0, 64])).unwrap(),
+            vec![0.5]
+        );
+    }
+    #[test]
+    fn float_sanitize() {
+        assert!(parse_wav(&wav(3, 1, 16000, 32, &f32::NAN.to_le_bytes())).is_err());
+        assert_eq!(
+            parse_wav(&wav(3, 1, 16000, 32, &2.0f32.to_le_bytes())).unwrap(),
+            vec![1.]
+        );
+    }
+    #[test]
+    fn readiness_and_silence() {
+        let dir = TempDir::create().unwrap();
+        let engine = Engine::from_base(&dir.0);
+        assert_eq!(engine.missing_assets().len(), 4);
+        assert_eq!(
+            engine.transcribe(&vec![0.; 3200], "ru").unwrap(),
+            ("ru".into(), "".into())
+        );
+        assert!(engine
+            .transcribe(&vec![0.1; 3200], "ru")
+            .unwrap_err()
+            .contains("Missing TinyASR assets"));
+        assert!(engine.transcribe(&[f32::NAN], "ru").is_err());
+        assert!(engine.transcribe(&[], "ru").is_err());
+        assert!(engine.transcribe(&[0.], "de").is_err());
+    }
+    #[test]
+    fn responses() {
+        assert_eq!(
+            parse_response("ru\r\nПривет мир!\r\n".as_bytes(), "ru").unwrap(),
+            ("ru".into(), "Привет мир!".into())
+        );
+        assert!(parse_response(b"en\nHello", "ru").is_err());
+        assert!(parse_response(b"uk\nHello", "ru_en").is_err());
+        assert!(parse_response(b"invalid", "auto").is_err());
+    }
+    #[test]
+    #[ignore]
+    fn timeout_child_fixture() {
+        std::thread::sleep(Duration::from_secs(20));
+    }
+    #[test]
+    fn timeout_kills_child() {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", "tests::timeout_child_fixture"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let start = Instant::now();
+        assert!(run_with_timeout(cmd, Duration::from_millis(100))
+            .unwrap_err()
+            .contains("timed out"));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    #[test]
+    fn wav_extensible_pcm() {
+        let mut b = wav(0xfffe, 2, 16000, 16, &[0, 0, 0, 64]);
+        let riff_size = (b.len() + 24 - 8) as u32;
+        b[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        b[16..20].copy_from_slice(&40u32.to_le_bytes());
+        let ext: [u8; 24] = [
+            22, 0, 16, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b,
+            0x71,
+        ];
+        b.splice(36..36, ext);
+        assert_eq!(parse_wav(&b).unwrap(), vec![0.25]);
+    }
+    // Run explicitly against the pinned model files and public speech samples.
+    #[test]
+    #[ignore]
+    fn public_speech_samples() {
+        let base = std::env::var_os("SMART_TEST_ASSETS").expect("SMART_TEST_ASSETS");
+        let engine = Engine::from_base(Path::new(&base));
+        assert!(engine.missing_assets().is_empty());
+        for (env, fixed, expected) in [
+            ("SMART_TEST_EN_WAV", "en", "country"),
+            ("SMART_TEST_RU_WAV", "ru", "Родион"),
+        ] {
+            let path = std::env::var_os(env).expect(env);
+            let audio = parse_wav(&fs::read(path).unwrap()).unwrap();
+            for mode in [fixed, "ru_en"] {
+                let t = Instant::now();
+                let (lang, text) = engine.transcribe(&audio, mode).unwrap();
+                println!(
+                    "{fixed}/{mode}: {:.2}s ({:.2}s audio) [{lang}] {text}",
+                    t.elapsed().as_secs_f32(),
+                    audio.len() as f32 / 16000.
+                );
+                assert_eq!(lang, fixed);
+                assert!(text.contains(expected));
+            }
+        }
     }
 }

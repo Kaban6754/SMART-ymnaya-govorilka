@@ -1,0 +1,98 @@
+# Optional pinned Whisper.cpp Vulkan/CPU runtime and large-v3-turbo Q5_0.
+# Does not change the default TinyASR engine or install other software.
+param(
+    [string]$AppDir = (Split-Path -Parent $PSScriptRoot),
+    [string]$RuntimeArchive,
+    [string]$ModelFile
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$AppDir = [IO.Path]::GetFullPath($AppDir)
+$runtimeDir = Join-Path $AppDir 'vulkan_runtime'
+$modelDir = Join-Path $AppDir 'models\vulkan'
+$runtimeUrl = 'https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/download/v1.8.4/whisper-v1.8.4-windows-vulkan-x64.zip'
+$archiveHash = 'e0d20a0f92e31b98adc0faf71172efc810b701e6391a9d858ca045bff26f77cd'
+$modelName = 'ggml-large-v3-turbo-q5_0.bin'
+# Immutable HF revision; LFS SHA-256 verified against Hugging Face model tree metadata.
+$modelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin'
+$modelHash = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+$names = @('whisper-cli.exe','whisper.dll','ggml.dll','ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll')
+New-Item -ItemType Directory -Force $runtimeDir,$modelDir | Out-Null
+$stage = Join-Path $AppDir ('.whisper-prepare-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $stage | Out-Null
+$archive = Join-Path $stage 'whisper-vulkan.zip'
+$model = Join-Path $stage $modelName
+
+function Test-Hash([string]$Path, [string]$Hash) {
+    return ((Test-Path -LiteralPath $Path -PathType Leaf) -and 
+        ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ieq $Hash))
+}
+function Get-Verified([string]$Url,[string]$Expected,[string]$Destination,[string]$Source) {
+    if ($Source) {
+        if (-not (Test-Hash $Source $Expected)) { throw "Invalid checksum: $Source" }
+        Copy-Item -LiteralPath $Source -Destination $Destination
+        if (-not (Test-Hash $Destination $Expected)) { throw "Copy checksum mismatch: $Destination" }
+        return
+    }
+    for ($attempt=1; $attempt -le 3; $attempt++) {
+        try {
+            Write-Host "Download $attempt/3: $Url"
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 600
+            if (-not (Test-Hash $Destination $Expected)) { throw "SHA-256 mismatch: $Destination" }
+            return
+        } catch {
+            if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force }
+            if ($attempt -eq 3) { throw }
+            Start-Sleep -Seconds $attempt
+        }
+    }
+}
+
+try {
+    Get-Verified $runtimeUrl $archiveHash $archive $RuntimeArchive
+    $finalModel = Join-Path $modelDir $modelName
+    $existingModelOK = Test-Hash $finalModel $modelHash
+    if (-not $existingModelOK) { Get-Verified $modelUrl $modelHash $model $ModelFile }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        # The archive itself has a known SHA-256; still never extract arbitrary paths.
+        foreach ($name in $names) {
+            $entries = @($zip.Entries | Where-Object { $_.Name -ieq $name -and (-not $_.FullName.EndsWith('/')) })
+            if ($entries.Count -ne 1 -or $entries[0].Length -le 0) { throw "Missing or duplicate runtime entry: $name" }
+            $outputPath = Join-Path $stage $name
+            $input = $entries[0].Open()
+            try { $output = [IO.File]::Open($outputPath, [IO.FileMode]::CreateNew) }
+            catch { $input.Dispose(); throw }
+            try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }
+            if ((Get-Item -LiteralPath $outputPath).Length -ne $entries[0].Length) { throw "Truncated runtime entry: $name" }
+        }
+    } finally { $zip.Dispose() }
+
+    # Validate all staged assets before changing any program files.
+    foreach ($name in $names) {
+        $src = Join-Path $stage $name
+        $dst = Join-Path $runtimeDir $name
+        $hash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+        if (-not (Test-Hash $dst $hash)) { Move-Item -LiteralPath $src -Destination $dst -Force }
+        if (-not (Test-Hash $dst $hash)) { throw "Runtime checksum verification failed: $name" }
+    }
+    if (-not $existingModelOK) { Move-Item -LiteralPath $model -Destination $finalModel -Force }
+    if (-not (Test-Hash $finalModel $modelHash)) { throw 'Final model checksum verification failed' }
+    @"
+Optional external Whisper.cpp runtime: https://github.com/lemonade-sdk/whisper.cpp-rocm
+Pinned runtime v1.8.4 archive SHA-256: $archiveHash
+Official model: $modelUrl
+Model SHA-256: $modelHash
+"@ | Set-Content -Encoding utf8 -LiteralPath (Join-Path $runtimeDir 'source.txt')
+    Write-Host 'Whisper large-v3-turbo Q5_0 ready. Vulkan/CPU runtime verified.'
+    Write-Host "Runtime: $runtimeDir"
+    Write-Host "Model: $finalModel"
+} finally {
+    # Delete only the files generated by this script in our fresh random directory.
+    foreach ($name in @('whisper-vulkan.zip',$modelName) + $names) {
+        $path = Join-Path $stage $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
+    }
+    if (Test-Path -LiteralPath $stage -PathType Container) { Remove-Item -LiteralPath $stage }
+}

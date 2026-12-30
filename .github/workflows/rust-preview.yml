@@ -1,4 +1,4 @@
-name: Windows Rust preview
+name: Windows Rust edition installer
 on:
   workflow_dispatch:
 permissions:
@@ -15,15 +15,54 @@ jobs:
         run: |
           rustup override set 1.100.1
           cargo test --locked
-          cargo build --locked --release
+          cargo build --locked --release --bins
       - name: Build pinned official TinyASR adapter
         working-directory: native
         run: ./tools/build_tinyasr.ps1
-      - name: Package native preview
+      - name: Install pinned Inno Setup compiler (CI runner only)
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'inno-6.7.3'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') {throw 'Inno Setup SHA-256 mismatch'}
+          if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') {throw 'Inno Setup signature verification failed'}
+          $proc = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$installDir`"") -WindowStyle Hidden -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {throw "Inno Setup installation failed: $($proc.ExitCode)"}
+          $iscc = Join-Path $installDir 'ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) {throw 'Inno Setup compiler not found'}
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Package native edition
         working-directory: native
-        run: ./tools/package.ps1
+        run: ./tools/package.ps1 -Version '1.4.8.9' -Iscc $env:ISCC_PATH
+      - name: Verify clean installation and uninstall on CI runner
+        working-directory: native
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'smart-rust-install'
+          $installer = Join-Path $PWD 'target\SMART-1.4.8.9-rust-setup-win-x64.exe'
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$installDir`"") -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode) {throw "Installer failed: $($install.ExitCode)"}
+          & "$installDir\SMART-cli.exe" --help
+          if ($LASTEXITCODE) {throw 'Installed CLI failed'}
+          & "$installDir\tinyasr_runtime\smart_tinyasr.exe" --version
+          if ($LASTEXITCODE) {throw 'Installed TinyASR failed'}
+          if (!(Test-Path "$installDir\SMART.exe") -or !(Test-Path "$installDir\SMART.ico")) {throw 'GUI or icon missing'}
+          $guiSmoke = Start-Process -FilePath "$installDir\SMART.exe" -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($guiSmoke.ExitCode -ne 0) {throw "Installed GUI self-test failed: $($guiSmoke.ExitCode)"}
+          $sentinel = Join-Path $installDir 'configuration-preserve-test.ini'
+          'test settings' | Set-Content -LiteralPath $sentinel
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' | Select-Object -First 1
+          if (!$uninstaller) {throw 'Uninstaller missing'}
+          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -Wait -PassThru
+          if ($uninstall.ExitCode) {throw "Uninstaller failed: $($uninstall.ExitCode)"}
+          if (!(Test-Path -LiteralPath $sentinel)) {throw 'Uninstall deleted user-created settings'}
+          if (Test-Path "$installDir\SMART.exe") {throw 'Uninstall left the installed GUI binary'}
       - uses: actions/upload-artifact@v4
         with:
-          name: SMART-1.5.0-rust-preview-win-x64
-          path: native/target/SMART-1.5.0-rust-preview-win-x64.zip
+          name: SMART-1.4.8.9-rust-win-x64
+          path: |
+            native/target/SMART-1.4.8.9-rust-win-x64.zip
+            native/target/SMART-1.4.8.9-rust-setup-win-x64.exe
+            native/target/SMART-1.4.8.9-rust-SHA256SUMS.txt
           if-no-files-found: error

@@ -1,40 +1,31 @@
-# SMART ymnaya govorilka · Rust preview
+# SMART 1.4.8.9 · Rust edition
 
-Native Windows x64 development preview (1.5.0). The stable Python 1.4.8
-release remains available and unchanged. This is a new Windows Rust client,
-not a wrapper that starts Python.
+**Speak, don't type.** Native Windows x64 desktop application, without Python. This edition installs alongside legacy Python SMART v1.4.8, without replacing its files or settings.
 
-## Run the portable ZIP
+**Telegram TinyASR** is the lightweight default (CPU, EN/RU/UK, ~37.4 MiB model downloads). **Whisper Turbo** is optional: AMD/Intel/NVIDIA Vulkan where supported or CPU fallback. The Turbo model is approximately 547 MiB; CPU inference can be much slower. CUDA and the complete upstream nine-model catalog are not implemented in the Rust edition.
 
-1. Extract the entire archive into a writable folder.
-2. Run **Install-models.cmd** once. It downloads the pinned Telegram
-   TinyASR multilingual model, VAD and language detector (about 37.4 MiB
-   compressed). Each download is checked against its SHA-256 before extraction.
-3. Run **SMART.exe**, focus a normal text field, hold the right Ctrl key,
-   speak, then release it. The floating overlay displays the input language
-   and status. Close its console to exit.
-4. The text is sent as Unicode keyboard input to the original foreground
-   window only if that window is still active. The clipboard is never read
-   or modified. Elevated windows and some applications can reject input.
+## Getting started
 
-The target application's keyboard layout selects Russian, English or
-Ukrainian at press time. The runtime runs locally on CPU; no recordings or
-transcripts are sent over the network. AMD, Intel and NVIDIA graphics
-hardware is not required. Unlike the stable Whisper Vulkan backend, this
-TinyASR preview does not use GPU acceleration.
+1. Install the Windows x64 setup or extract the entire portable ZIP to a writable folder.
+2. Open `SMART.exe`. This is a Windows app with settings and a notification-area icon, not a console. Select the backend, microphone, hotkey, speech language and interface language. Apply settings first.
+3. Click model installation. Model assets are downloaded from pinned official sources and checked against SHA-256. Alternatively run `Install-models.cmd` for TinyASR. After installation, internet access is not required for recognition. Local firmware/drivers and GPU compatibility differ by machine.
+4. Focus an ordinary text field. Hold the configured hotkey (default Right Ctrl), speak, then release; or select Toggle mode. The floating pill shows activity and language. Right-click it or use the tray to open settings. The pill can be kept visible in settings or shown only while recording; click it to start/stop and drag it to reposition.
+5. Text is injected as Unicode keyboard input only into the original foreground window and focused child; if the focus changed the text is not inserted. Some elevated applications or games may reject input. Clipboard contents are not read or modified. Models stay on disk; speech is processed locally, with temporary audio deleted after inference.
 
-This preview uses the default Windows microphone at 16 kHz/mono and has a
-two-minute recording cap. Right Ctrl still behaves as a normal modifier.
-The hotkey cannot yet be customized; there is no settings UI, tray control,
-microphone selector, GPU backend, updater or Android client. Model weights
-are loaded for each transcription. Live microphone, global hotkey, graphical
-overlay and target-window insertion need an interactive Windows acceptance
-test. Offline WAV recognition in English and Russian was verified.
+### Voice commands (optional)
 
-## Build from source
+Enable voice commands in Settings to use a deliberately restricted command vocabulary. Say a full phrase beginning with `command` or `команда`, e.g. `command open calculator`, `command open notepad`, `command open settings`, `команда открой калькулятор`, `команда открой блокнот`, `команда сверни окно`, `команда разверни окно`. Recognized supported commands act on Windows; unknown speech is typed normally. No arbitrary shell instructions, delete operations, account changes, or automatic sending. The feature is off by default.
 
-Install the MSVC Rust toolchain, Git and Visual Studio C++ Build Tools, then:
- 
+## Русский
+
+Нативная версия SMART для Windows x64. Открой `SMART.exe`: появится окно настроек, консоль больше не нужна. Установи выбранную модель через настройки, затем удерживай правый Ctrl (или выбери другую горячую клавишу и режим переключателя). Плавающая панель показывает запись и распознавание; есть перетаскивание и трей. Русский/английский/украинский выбираются по раскладке или явно. При желании включи безопасные локальные команды с префиксом «команда».
+
+TinyASR работает на CPU и не требует мощной видеокарты. Дополнительный Whisper Turbo Q5_0 поддерживает Vulkan и CPU; проверен фактический запуск на Radeon RX 7700 XT. Legacy SMART v1.4.8 остаётся отдельно доступным. Список из девяти Whisper-моделей и CUDA из VoiceType пока не перенесены.
+
+## Build and diagnostics
+
+MSVC Rust toolchain, Git and Visual Studio C++ Build Tools are required to build from source. For installation packages, use Inno Setup 6.
+
 ```powershell
 cd native
 cargo test --locked
@@ -42,27 +33,18 @@ cargo build --locked --release
 powershell -File tools/build_tinyasr.ps1
 powershell -File tools/prepare_models.ps1
 $env:SMART_NATIVE_HOME = (Get-Location).Path
-& .\target\release\smart-govorilka.exe --transcribe "sample.wav" ru
+& .\target\release\smart-cli.exe --transcribe "sample.wav" ru
 & .\target\release\smart-govorilka.exe
 ```
 
-The WAV command accepts PCM16 or float32 mono/stereo WAV, resampled to
-16 kHz. Languages: en, ru, uk, auto (en/ru/uk). No live microphone is required
-for the WAV command. The graphical client runs only on Windows.
+The GUI's `--self-test` creates hidden windows and validates initialization/settings without reading the microphone. The CLI handles PCM and float WAV input. `tools/package.ps1` produces the installer, portable ZIP and SHA-256 checksums. The native GitHub Actions workflow builds artifacts without changing the existing Python release.
 
-Build a portable archive using `tools/package.ps1`. The GitHub workflow
-**Windows Rust preview** is manual; it uploads its ZIP as a workflow
-artifact and does not create tags or releases. It must not be used to replace
-the stable release.
+## Credits and licensing
 
-## Attribution and licensing
-
-- Kaban6754 — Lead Developer & Prompt Engineer
-- Щебень — Rust client implementation and testing
-- Fobrog — original VoiceType project and attribution retained in root README.
-- Telegram TinyASR: [upstream pinned source](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0. Its license accompanies the compiled adapter.
-- [Telegram model artifacts](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239), Apache-2.0 as declared by the upstream model repository; Silero VAD is obtained from the Telegram model repository and originates from [Silero VAD (MIT)](https://github.com/snakers4/silero-vad).
-  Model files are not included in the ZIP; the setup script fetches them.
-- windows-sys / windows-targets are offered under MIT or Apache-2.0.
-  This preview uses the MIT terms; the dependency MIT notices accompany the ZIP.
-- This does not relicense the original VoiceType project.
+- **Kaban6754** — Lead Developer & Prompt Engineer · project vision, design and development.
+- **Щебень (AI)** — Rust implementation and testing.
+- **Fobrog** — [original VoiceType project](https://github.com/Fobrog/VoiceType), upstream attribution preserved.
+- [Telegram TinyASR source](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0; license included in distribution.
+- [Telegram model artifacts](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239), Apache-2.0; Silero VAD originates from [MIT-licensed upstream](https://github.com/snakers4/silero-vad).
+- [Whisper.cpp](https://github.com/ggml-org/whisper.cpp), MIT; optional pinned [Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) and [Turbo weights](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1) obtained separately.
+- Cargo dependency license notices accompany the packages. This does not relicense the original VoiceType project.
