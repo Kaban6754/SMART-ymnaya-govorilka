@@ -63,7 +63,7 @@ impl Settings {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
-            .join("SMART-Govorilka-Rust-1.5-Dev")
+            .join("SMART-Govorilka-Rust-1.5")
             .join("settings.ini")
     }
     pub fn parse(raw: &str) -> Self {

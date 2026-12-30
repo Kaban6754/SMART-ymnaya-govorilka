@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Native = (Split-Path -Parent $PSScriptRoot),
-    [string]$Version = '1.4.9.0',
+    [string]$Version = '1.5.0.0',
     [string]$Iscc = '',
     [switch]$PortableOnly,
     [switch]$Development

@@ -1059,14 +1059,14 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
         SetProcessDPIAware();
         let instance = GetModuleHandleW(null());
         if !self_test {
-            let existing = FindWindowW(wide("SmartGovorilkaPanel150Dev").as_ptr(), null());
+            let existing = FindWindowW(wide("SmartGovorilkaPanel150").as_ptr(), null());
             if existing != 0 {
                 ShowWindow(existing, SW_SHOWNORMAL);
                 SetForegroundWindow(existing);
                 return Ok(());
             }
         }
-        let class = wide("SmartGovorilkaOverlay150Dev");
+        let class = wide("SmartGovorilkaOverlay150");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: instance,

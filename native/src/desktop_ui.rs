@@ -349,7 +349,7 @@ impl Panel {
         overlay: HWND,
         state: &mut State,
     ) -> Result<Self, String> {
-        let class = wide("SmartGovorilkaPanel150Dev");
+        let class = wide("SmartGovorilkaPanel150");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(panel_proc),
             hInstance: instance,
@@ -384,7 +384,7 @@ impl Panel {
         let hwnd = CreateWindowExW(
             exstyle,
             class.as_ptr(),
-            wide("SMART — 1.5.0 DEV").as_ptr(),
+            wide("SMART — 1.5.0").as_ptr(),
             style,
             (area.left + area.right - w) / 2,
             (area.top + area.bottom - h) / 2,
@@ -512,7 +512,7 @@ impl Panel {
                 159,
                 34,
             ),
-            ("v1.5.0 · DEV", "v1.5.0 · DEV", Version, 24, 676, 159, 18),
+            ("v1.5.0 · Rust", "v1.5.0 · Rust", Version, 24, 676, 159, 18),
         ] {
             p.label(instance, en, ru, role, x, y, w, h);
         }
