@@ -13,127 +13,40 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    Media::Audio::*,
     System::LibraryLoader::*,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 const TICK: usize = 1;
 const TRAY_MSG: u32 = WM_APP + 1;
 const HOTKEYS: [u16; 5] = [VK_RCONTROL, VK_RMENU, VK_F8, VK_F9, VK_F10];
-const MAX_SAMPLES: usize = 16_000 * 120;
+fn current_modifiers() -> u8 {
+    unsafe {
+        (u8::from(GetAsyncKeyState(VK_CONTROL as i32) < 0))
+            | (u8::from(GetAsyncKeyState(VK_MENU as i32) < 0) << 1)
+            | (u8::from(GetAsyncKeyState(VK_SHIFT as i32) < 0) << 2)
+            | (u8::from(
+                GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0,
+            ) << 3)
+    }
+}
+fn custom_down(settings: &Settings) -> bool {
+    unsafe {
+        if settings.hotkey < HOTKEYS.len() {
+            GetAsyncKeyState(HOTKEYS[settings.hotkey] as i32) < 0
+        } else {
+            crate::config::valid_custom_key(settings.custom_key)
+                && GetAsyncKeyState(settings.custom_key as i32) < 0
+                && current_modifiers() == settings.custom_mods
+        }
+    }
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
-struct Buffer {
-    samples: Box<[i16; 1600]>,
-    header: Box<WAVEHDR>,
-    prepared: bool,
-}
-struct Recorder {
-    handle: HWAVEIN,
-    buffers: Vec<Buffer>,
-    samples: Vec<f32>,
-    next: usize,
-    peak: f32,
-}
-impl Recorder {
-    fn start(device: u32) -> Result<Self, String> {
-        unsafe {
-            let f = WAVEFORMATEX {
-                wFormatTag: 1,
-                nChannels: 1,
-                nSamplesPerSec: 16000,
-                nAvgBytesPerSec: 32000,
-                nBlockAlign: 2,
-                wBitsPerSample: 16,
-                cbSize: 0,
-            };
-            let mut handle = 0;
-            let r = waveInOpen(&mut handle, device, &f, 0, 0, 0);
-            if r != 0 {
-                return Err(format!("Microphone unavailable ({r})"));
-            }
-            let mut rec = Self {
-                handle,
-                buffers: Vec::new(),
-                samples: Vec::new(),
-                next: 0,
-                peak: 0.0,
-            };
-            for _ in 0..8 {
-                let mut b = Buffer {
-                    samples: Box::new([0; 1600]),
-                    header: Box::new(zeroed()),
-                    prepared: false,
-                };
-                b.header.lpData = b.samples.as_mut_ptr().cast();
-                b.header.dwBufferLength = 3200;
-                let r = waveInPrepareHeader(handle, &mut *b.header, size_of::<WAVEHDR>() as u32);
-                if r != 0 {
-                    return Err(format!("Microphone prepare failed ({r})"));
-                }
-                b.prepared = true;
-                rec.buffers.push(b);
-                let r = waveInAddBuffer(
-                    handle,
-                    &mut *rec.buffers.last_mut().unwrap().header,
-                    size_of::<WAVEHDR>() as u32,
-                );
-                if r != 0 {
-                    return Err(format!("Microphone buffer failed ({r})"));
-                }
-            }
-            if waveInStart(handle) != 0 {
-                return Err("Cannot start microphone".into());
-            }
-            Ok(rec)
-        }
-    }
-    fn collect(&mut self, again: bool) {
-        unsafe {
-            for _ in 0..self.buffers.len() {
-                let b = &mut self.buffers[self.next];
-                if std::ptr::read_volatile(std::ptr::addr_of!(b.header.dwFlags)) & WHDR_DONE != 0 {
-                    let n = (b.header.dwBytesRecorded as usize / 2)
-                        .min(b.samples.len())
-                        .min(MAX_SAMPLES.saturating_sub(self.samples.len()));
-                    self.samples
-                        .extend(b.samples[..n].iter().map(|&v| v as f32 / 32768.));
-                    if n > 0 {
-                        self.peak = b.samples[..n]
-                            .iter()
-                            .map(|v| (*v as f32 / 32768.).abs())
-                            .fold(0., f32::max);
-                    }
-                    if again {
-                        waveInAddBuffer(self.handle, &mut *b.header, size_of::<WAVEHDR>() as u32);
-                    }
-                    self.next = (self.next + 1) % self.buffers.len();
-                }
-            }
-        }
-    }
-    fn finish(mut self) -> Vec<f32> {
-        unsafe {
-            waveInReset(self.handle);
-        }
-        self.collect(false);
-        std::mem::take(&mut self.samples)
-    }
-}
-impl Drop for Recorder {
-    fn drop(&mut self) {
-        unsafe {
-            waveInReset(self.handle);
-            for b in &mut self.buffers {
-                if b.prepared {
-                    waveInUnprepareHeader(self.handle, &mut *b.header, size_of::<WAVEHDR>() as u32);
-                }
-            }
-            waveInClose(self.handle);
-        }
-    }
-}
+#[path = "microphone.rs"]
+mod microphone;
+use microphone::Recorder;
 fn focused_child(target: HWND) -> HWND {
     unsafe {
         let mut info: GUITHREADINFO = zeroed();
@@ -219,6 +132,9 @@ struct State {
     drag_rect: RECT,
     last_down: bool,
     rec: Option<Recorder>,
+    test_rec: Option<Recorder>,
+    test_started: Instant,
+    target_valid: bool,
     target: HWND,
     lang: &'static str,
     started: Instant,
@@ -277,7 +193,18 @@ impl State {
         }
     }
     fn start_recording(&mut self, hwnd: HWND) {
-        if self.paused || self.waiting.is_some() || self.rec.is_some() || !self.ready() {
+        if self.paused || self.waiting.is_some() || self.rec.is_some() || self.test_rec.is_some() {
+            return;
+        }
+        if !self.ready() {
+            self.show(
+                hwnd,
+                self.status(
+                    "Model missing — open settings",
+                    "Нет модели — открой настройки",
+                ),
+            );
+            self.hide_at = Some(Instant::now() + Duration::from_secs(5));
             return;
         }
         unsafe {
@@ -290,6 +217,7 @@ impl State {
             return;
         }
         self.target_focus = focused_child(self.target);
+        self.target_valid = true;
         unsafe {
             let thread = GetWindowThreadProcessId(self.target, std::ptr::null_mut());
             self.lang = self
@@ -308,6 +236,7 @@ impl State {
                 );
             }
             Err(e) => {
+                self.custom_pressed = false;
                 self.show(hwnd, e);
                 self.hide_at = Some(Instant::now() + Duration::from_secs(5));
             }
@@ -323,7 +252,14 @@ impl State {
             return;
         };
         self.custom_pressed = false;
-        let samples = rec.finish();
+        let samples = match rec.try_finish() {
+            Ok(v) => v,
+            Err(e) => {
+                self.show(hwnd, e);
+                self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                return;
+            }
+        };
         if samples.len() < 3200 {
             self.idle(hwnd);
             return;
@@ -347,8 +283,45 @@ impl State {
         if self.rec.is_some() {
             self.finish_recording(hwnd);
         } else if self.waiting.is_none() {
-            self.custom_pressed = true;
             self.start_recording(hwnd);
+            self.custom_pressed = self.rec.is_some();
+        }
+    }
+    fn test_microphone(&mut self, hwnd: HWND) {
+        if self.test_rec.take().is_some() {
+            if let Some(p) = self.panel.as_ref() {
+                p.set_mic_level(0.0);
+                p.set_status(
+                    &self.status("Microphone test stopped", "Проверка микрофона завершена"),
+                );
+            }
+            return;
+        }
+        if self.waiting.is_some() || self.setup.is_some() {
+            return;
+        }
+        self.cancel_recording(hwnd);
+        let device = self
+            .panel
+            .as_ref()
+            .map(|p| p.read_settings(&self.settings).microphone)
+            .unwrap_or(self.settings.microphone);
+        match Recorder::start(device) {
+            Ok(rec) => {
+                self.test_rec = Some(rec);
+                self.test_started = Instant::now();
+                if let Some(p) = self.panel.as_ref() {
+                    p.set_status(&self.status(
+                        "Speak to test microphone (5 s, no saving)",
+                        "Говори для проверки микрофона (5 секунд, без сохранения)",
+                    ));
+                }
+            }
+            Err(e) => {
+                if let Some(p) = self.panel.as_ref() {
+                    p.set_status(&e);
+                }
+            }
         }
     }
     fn install_models(&mut self, hwnd: HWND) {
@@ -414,7 +387,7 @@ impl State {
         }
     }
     fn apply_settings(&mut self, hwnd: HWND) {
-        if self.setup.is_some() {
+        if self.setup.is_some() || self.test_rec.is_some() {
             if let Some(p) = self.panel.as_ref() {
                 p.set_status(&self.status(
                     "Wait for the model download to finish",
@@ -431,6 +404,7 @@ impl State {
                 p.set_status(&self.status("Settings saved", "Настройки сохранены"));
             }
             p.relabel(&self.settings);
+            p.set_pause(self.paused, self.settings.russian_ui);
         }
         self.cancel_recording(hwnd);
         self.last_down = true; // do not start a recording due to pressing Apply or a held key
@@ -449,6 +423,13 @@ impl State {
         if self.paused {
             return Err("Dictation paused".into());
         }
+        if !self.target_valid {
+            self.last_phrase = text.to_string();
+            return Err(self.status(
+                "Focus changed; phrase saved for recovery",
+                "Фокус изменился; фраза сохранена для повтора",
+            ));
+        }
         if self.settings.voice_commands {
             if let Some(cmd) = gui::voice_command(text) {
                 return gui::execute_command(cmd, self.target);
@@ -459,11 +440,42 @@ impl State {
     }
     fn tick(&mut self, hwnd: HWND) {
         unsafe {
-            let down = GetAsyncKeyState(HOTKEYS[self.settings.hotkey] as i32) < 0;
+            let down = custom_down(&self.settings);
+            let in_panel = self
+                .panel
+                .as_ref()
+                .is_some_and(|p| p.hwnd == GetForegroundWindow());
+            if self.target != 0 && GetForegroundWindow() != self.target {
+                self.target_valid = false;
+            }
+            if self.test_rec.is_some() {
+                let mut finished =
+                    self.test_started.elapsed() >= Duration::from_secs(5) || !in_panel;
+                if let Some(rec) = self.test_rec.as_mut() {
+                    if rec.collect(true).is_err() {
+                        finished = true;
+                    }
+                    if let Some(p) = self.panel.as_ref() {
+                        p.set_mic_level(rec.peak);
+                    }
+                }
+                if finished {
+                    self.test_rec.take();
+                    if let Some(p) = self.panel.as_ref() {
+                        p.set_mic_level(0.0);
+                        p.set_status(
+                            &self
+                                .status("Microphone test finished", "Проверка микрофона завершена"),
+                        );
+                    }
+                }
+                self.last_down = down;
+                return;
+            }
             let edge = down && !self.last_down;
             let shortcut =
                 self.settings.hotkey < 2 && (0x30..=0x5a).any(|k| GetAsyncKeyState(k) < 0);
-            if edge && !shortcut && !self.paused && self.waiting.is_none() {
+            if edge && !shortcut && !in_panel && !self.paused && self.waiting.is_none() {
                 if self.settings.toggle && self.rec.is_some() {
                     self.finish_recording(hwnd);
                 } else if self.rec.is_none() {
@@ -477,7 +489,13 @@ impl State {
             }
             let mut finished = false;
             if let Some(rec) = self.rec.as_mut() {
-                rec.collect(true);
+                if let Err(e) = rec.collect(true) {
+                    self.rec.take();
+                    self.show(hwnd, e);
+                    self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                    self.last_down = down;
+                    return;
+                }
                 let secs = self.started.elapsed().as_secs();
                 finished = secs >= 120 || (!down && !self.settings.toggle && !self.custom_pressed);
                 self.waveform.rotate_left(1);
@@ -803,6 +821,9 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             drag_rect: zeroed(),
             last_down: true,
             rec: None,
+            test_rec: None,
+            test_started: Instant::now(),
+            target_valid: false,
             target: 0,
             lang: "en",
             started: Instant::now(),

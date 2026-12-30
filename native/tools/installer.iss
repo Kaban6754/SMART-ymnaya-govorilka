@@ -5,7 +5,7 @@
   #error OutputDir required (set by package.ps1)
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.4.8.9"
+  #define AppVersion "1.4.9.0"
 #endif
 
 [Setup]
@@ -14,6 +14,8 @@
 AppId={{23F788AD-CF93-42C5-929D-1C970CDDA442}
 AppName=SMART ymnaya govorilka (Rust)
 AppVersion={#AppVersion}
+AppVerName=SMART ymnaya govorilka (Rust) {#AppVersion} PHOENIX
+UninstallDisplayName=SMART ymnaya govorilka (Rust) {#AppVersion} PHOENIX
 AppPublisher=Kaban6754
 AppPublisherURL=https://github.com/Kaban6754/SMART-ymnaya-govorilka
 AppSupportURL=https://github.com/Kaban6754/SMART-ymnaya-govorilka/issues
@@ -35,10 +37,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 VersionInfoVersion={#AppVersion}
-VersionInfoDescription=SMART ymnaya govorilka Rust edition installer
-; No bundled model files, no system changes, and no automatic execution.
+VersionInfoDescription=SMART ymnaya govorilka Rust PHOENIX installer
+; Bundles three verified default TinyASR model files; no Whisper weights or auto-run.
 ; Inno only uninstalls files installed by this script: downloaded models,
-; configuration and other personal data are left intact.
+; configuration and other personal data are left intact. Bundled official model
+; assets are retained on uninstall; only these three named files are updated.
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -54,7 +57,12 @@ russian.ModelSetup=Установить модели распознавания
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "models\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Replace only these three verified official assets, including a corrupted
+; previous copy. Preserve any other user models and do not uninstall weights.
+Source: "{#StageDir}\models\en-ru-uk.tzf"; DestDir: "{app}\models"; Flags: ignoreversion uninsneveruninstall
+Source: "{#StageDir}\models\silero_vad.onnx"; DestDir: "{app}\models"; Flags: ignoreversion uninsneveruninstall
+Source: "{#StageDir}\models\tinylid.bin"; DestDir: "{app}\models"; Flags: ignoreversion uninsneveruninstall
 
 [Icons]
 Name: "{group}\SMART ymnaya govorilka (Rust)"; Filename: "{app}\SMART.exe"; WorkingDir: "{app}"; IconFilename: "{app}\SMART.ico"

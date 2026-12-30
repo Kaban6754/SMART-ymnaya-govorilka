@@ -6,6 +6,8 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub hotkey: usize,
+    pub custom_key: u16,
+    pub custom_mods: u8,
     pub language: usize,
     pub microphone: u32,
     pub russian_ui: bool,
@@ -20,6 +22,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkey: 0,
+            custom_key: 0x77,
+            custom_mods: 0,
             language: 0,
             microphone: u32::MAX,
             russian_ui: false,
@@ -46,7 +50,17 @@ impl Settings {
             if let Some((key, value)) = line.split_once('=') {
                 match key.trim() {
                     "hotkey" => {
-                        s.hotkey = value.parse::<usize>().ok().filter(|x| *x < 5).unwrap_or(0)
+                        s.hotkey = value.parse::<usize>().ok().filter(|x| *x < 6).unwrap_or(0)
+                    }
+                    "custom_key" => {
+                        s.custom_key = value
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|x| valid_custom_key(*x))
+                            .unwrap_or(0x77)
+                    }
+                    "custom_mods" => {
+                        s.custom_mods = value.parse::<u8>().ok().filter(|x| *x < 16).unwrap_or(0)
                     }
                     "language" => {
                         s.language = value.parse::<usize>().ok().filter(|x| *x < 5).unwrap_or(0)
@@ -79,7 +93,7 @@ impl Settings {
             fs::create_dir_all(parent)?;
         }
         let temp = path.with_extension("tmp");
-        fs::write(&temp, format!("hotkey={}\nlanguage={}\nmicrophone={}\nrussian_ui={}\nshow_on_start={}\ntoggle={}\nalways_pill={}\nvoice_commands={}\nbackend={}\npriority={}\n", self.hotkey, self.language, self.microphone, self.russian_ui as u8, self.show_on_start as u8, self.toggle as u8, self.always_pill as u8, self.voice_commands as u8, self.backend, self.priority))?;
+        fs::write(&temp, format!("hotkey={}\ncustom_key={}\ncustom_mods={}\nlanguage={}\nmicrophone={}\nrussian_ui={}\nshow_on_start={}\ntoggle={}\nalways_pill={}\nvoice_commands={}\nbackend={}\npriority={}\n", self.hotkey, self.custom_key, self.custom_mods, self.language, self.microphone, self.russian_ui as u8, self.show_on_start as u8, self.toggle as u8, self.always_pill as u8, self.voice_commands as u8, self.backend, self.priority))?;
         fs::rename(&temp, path)
     }
     pub fn recognition_lang(&self, layout: usize) -> &'static str {
@@ -96,6 +110,9 @@ impl Settings {
             },
         }
     }
+}
+pub fn valid_custom_key(key: u16) -> bool {
+    matches!(key,0x05|0x06|0x08|0x09|0x0C|0x0D|0x14|0x20..=0x2E|0x30..=0x39|0x41..=0x5A|0x5D|0x60..=0x87|0x90|0x91|0xAD..=0xB7|0xBA..=0xC0|0xDB..=0xDF|0xE2)
 }
 
 #[cfg(test)]
@@ -120,5 +137,12 @@ mod tests {
         assert_eq!(s.recognition_lang(0x04190419), "en");
         s.language = 4;
         assert_eq!(s.recognition_lang(0), "auto");
+    }
+    #[test]
+    fn custom_binding_validation() {
+        let s = Settings::parse("hotkey=5\ncustom_key=75\ncustom_mods=3\n");
+        assert_eq!((s.hotkey, s.custom_key, s.custom_mods), (5, 75, 3));
+        let s = Settings::parse("hotkey=5\ncustom_key=65535\ncustom_mods=255\n");
+        assert_eq!((s.custom_key, s.custom_mods), (0x77, 0));
     }
 }

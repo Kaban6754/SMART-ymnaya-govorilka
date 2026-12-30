@@ -1,6 +1,11 @@
 name: Windows Rust edition installer
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish PHOENIX release after all tests pass (explicit opt-in)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -32,15 +37,18 @@ jobs:
           $iscc = Join-Path $installDir 'ISCC.exe'
           if (!(Test-Path -LiteralPath $iscc)) {throw 'Inno Setup compiler not found'}
           "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Download and verify official default TinyASR model archives
+        working-directory: native
+        run: ./tools/prepare_models.ps1
       - name: Package native edition
         working-directory: native
-        run: ./tools/package.ps1 -Version '1.4.8.9' -Iscc $env:ISCC_PATH
+        run: ./tools/package.ps1 -Version '1.4.9.0' -Iscc $env:ISCC_PATH
       - name: Verify clean installation and uninstall on CI runner
         working-directory: native
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP 'smart-rust-install'
-          $installer = Join-Path $PWD 'target\SMART-1.4.8.9-rust-setup-win-x64.exe'
+          $installer = Join-Path $PWD 'target\SMART-1.4.9.0-rust-setup-win-x64.exe'
           $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$installDir`"") -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode) {throw "Installer failed: $($install.ExitCode)"}
           & "$installDir\SMART-cli.exe" --help
@@ -48,6 +56,16 @@ jobs:
           & "$installDir\tinyasr_runtime\smart_tinyasr.exe" --version
           if ($LASTEXITCODE) {throw 'Installed TinyASR failed'}
           if (!(Test-Path "$installDir\SMART.exe") -or !(Test-Path "$installDir\SMART.ico")) {throw 'GUI or icon missing'}
+          $manifest = @(Get-Content -LiteralPath "$installDir\licenses\TINYASR-MODEL-SHA256SUMS.txt")
+          if ($manifest.Count -ne 3) {throw 'Expected three bundled model hashes'}
+          $seen = @{}
+          foreach ($line in $manifest) {
+            if ($line -notmatch '^([a-f0-9]{64})  (en-ru-uk\.tzf|silero_vad\.onnx|tinylid\.bin)$') {throw 'Invalid model manifest'}
+            $expected = $Matches[1]; $model = $Matches[2]
+            if ($seen.ContainsKey($model)) {throw "Duplicate model in manifest: $model"}
+            $seen[$model] = $true
+            if ((Get-FileHash -LiteralPath "$installDir\models\$model" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {throw "Installed TinyASR model digest mismatch: $model"}
+          }
           $guiSmoke = Start-Process -FilePath "$installDir\SMART.exe" -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
           if ($guiSmoke.ExitCode -ne 0) {throw "Installed GUI self-test failed: $($guiSmoke.ExitCode)"}
           $sentinel = Join-Path $installDir 'configuration-preserve-test.ini'
@@ -57,12 +75,50 @@ jobs:
           $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode) {throw "Uninstaller failed: $($uninstall.ExitCode)"}
           if (!(Test-Path -LiteralPath $sentinel)) {throw 'Uninstall deleted user-created settings'}
+          foreach ($model in 'en-ru-uk.tzf','silero_vad.onnx','tinylid.bin') {
+            if (!(Test-Path -LiteralPath "$installDir\models\$model" -PathType Leaf)) {throw "Uninstall deleted model $model"}
+          }
           if (Test-Path "$installDir\SMART.exe") {throw 'Uninstall left the installed GUI binary'}
       - uses: actions/upload-artifact@v4
         with:
-          name: SMART-1.4.8.9-rust-win-x64
+          name: SMART-1.4.9.0-rust-win-x64
           path: |
-            native/target/SMART-1.4.8.9-rust-win-x64.zip
-            native/target/SMART-1.4.8.9-rust-setup-win-x64.exe
-            native/target/SMART-1.4.8.9-rust-SHA256SUMS.txt
+            native/target/SMART-1.4.9.0-rust-win-x64.zip
+            native/target/SMART-1.4.9.0-rust-setup-win-x64.exe
+            native/target/SMART-1.4.9.0-rust-SHA256SUMS.txt
           if-no-files-found: error
+  publish-release:
+    runs-on: windows-latest
+    needs: native
+    if: ${{ inputs.publish_release == true }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SMART-1.4.9.0-rust-win-x64
+          path: release-assets
+      - name: Verify and publish explicit release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD 'release-assets'
+          $manifest = Join-Path $root 'SMART-1.4.9.0-rust-SHA256SUMS.txt'
+          $expectedNames = @('SMART-1.4.9.0-rust-win-x64.zip','SMART-1.4.9.0-rust-setup-win-x64.exe')
+          $lines = @(Get-Content -LiteralPath $manifest)
+          if ($lines.Count -ne 2) {throw 'Expected two release checksums'}
+          $seen = @{}
+          foreach ($line in $lines) {
+            if ($line -notmatch '^([a-f0-9]{64})  (.+)$') {throw 'Invalid release manifest'}
+            $expected = $Matches[1]; $name = $Matches[2]
+            if ($name -notin $expectedNames -or $seen.ContainsKey($name)) {throw "Unexpected artifact: $name"}
+            $seen[$name] = $true
+            if ((Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {throw "Release digest mismatch: $name"}
+          }
+          $tag = 'rust-1.4.9.0'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {throw "Release $tag already exists; refusing to overwrite"}
+          $notes = 'PHOENIX native Rust edition for Windows x64. Includes the verified offline Telegram TinyASR model and optional Whisper/Vulkan setup. Installs alongside the Python edition.'
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'SMART 1.4.9.0 PHOENIX' --notes $notes --latest=false (Join-Path $root $expectedNames[0]) (Join-Path $root $expectedNames[1]) $manifest
+          if ($LASTEXITCODE) {throw 'Explicit release publication failed'}

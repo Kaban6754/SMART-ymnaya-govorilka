@@ -1,6 +1,6 @@
 [package]
 name = "smart-govorilka"
-version = "1.4.8+rust.9"
+version = "1.4.9+rust.0"
 edition = "2021"
 [dependencies]
 [target.'cfg(windows)'.dependencies]

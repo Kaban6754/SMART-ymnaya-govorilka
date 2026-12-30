@@ -1,4 +1,4 @@
-# SMART 1.4.8.9 · Rust edition
+# SMART 1.4.9.0 PHOENIX · Rust edition
 
 **Speak, don't type.** Native Windows x64 desktop application, without Python. This edition installs alongside legacy Python SMART v1.4.8, without replacing its files or settings.
 
@@ -8,7 +8,7 @@
 
 1. Install the Windows x64 setup or extract the entire portable ZIP to a writable folder.
 2. Open `SMART.exe`. This is a Windows app with settings and a notification-area icon, not a console. Select the backend, microphone, hotkey, speech language and interface language. Apply settings first.
-3. Click model installation. Model assets are downloaded from pinned official sources and checked against SHA-256. Alternatively run `Install-models.cmd` for TinyASR. After installation, internet access is not required for recognition. Local firmware/drivers and GPU compatibility differ by machine.
+3. TinyASR ships with all three SHA-256-verified model files and needs no first-run download. The install button repairs missing TinyASR files or downloads optional Whisper Turbo. Internet is not required for TinyASR recognition. Local firmware/drivers and GPU compatibility differ by machine.
 4. Focus an ordinary text field. Hold the configured hotkey (default Right Ctrl), speak, then release; or select Toggle mode. The floating pill shows activity and language. Right-click it or use the tray to open settings. The pill can be kept visible in settings or shown only while recording; click it to start/stop and drag it to reposition.
 5. Text is injected as Unicode keyboard input only into the original foreground window and focused child; if the focus changed the text is not inserted. Some elevated applications or games may reject input. Clipboard contents are not read or modified. Models stay on disk; speech is processed locally, with temporary audio deleted after inference.
 
@@ -18,7 +18,7 @@ Enable voice commands in Settings to use a deliberately restricted command vocab
 
 ## Русский
 
-Нативная версия SMART для Windows x64. Открой `SMART.exe`: появится окно настроек, консоль больше не нужна. Установи выбранную модель через настройки, затем удерживай правый Ctrl (или выбери другую горячую клавишу и режим переключателя). Плавающая панель показывает запись и распознавание; есть перетаскивание и трей. Русский/английский/украинский выбираются по раскладке или явно. При желании включи безопасные локальные команды с префиксом «команда».
+Нативная версия SMART для Windows x64. Открой `SMART.exe`: появится окно настроек, консоль больше не нужна. TinyASR уже встроен в комплект и не требует загрузки; Whisper можно установить отдельно через настройки. Затем удерживай правый Ctrl (или выбери другую горячую клавишу и режим переключателя). Плавающая панель показывает запись и распознавание; есть перетаскивание и трей. Русский/английский/украинский выбираются по раскладке или явно. При желании включи безопасные локальные команды с префиксом «команда».
 
 TinyASR работает на CPU и не требует мощной видеокарты. Дополнительный Whisper Turbo Q5_0 поддерживает Vulkan и CPU; проверен фактический запуск на Radeon RX 7700 XT. Legacy SMART v1.4.8 остаётся отдельно доступным. Список из девяти Whisper-моделей и CUDA из VoiceType пока не перенесены.
 
@@ -37,7 +37,7 @@ $env:SMART_NATIVE_HOME = (Get-Location).Path
 & .\target\release\smart-govorilka.exe
 ```
 
-The GUI's `--self-test` creates hidden windows and validates initialization/settings without reading the microphone. The CLI handles PCM and float WAV input. `tools/package.ps1` produces the installer, portable ZIP and SHA-256 checksums. The native GitHub Actions workflow builds artifacts without changing the existing Python release.
+The GUI's `--self-test` creates hidden windows and validates initialization/settings without reading the microphone. Use the explicit five-second microphone test in Settings to confirm the selected device. Custom bindings support keyboard combinations and side mouse buttons; capture runs only in the foreground settings window. The CLI handles PCM and float WAV input. `tools/package.ps1` produces the installer, portable ZIP and SHA-256 checksums. The native GitHub Actions workflow builds artifacts, validates package integrity and installation without changing the existing Python release.
 
 ## Credits and licensing
 

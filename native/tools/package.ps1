@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Native = (Split-Path -Parent $PSScriptRoot),
-    [string]$Version = '1.4.8.9',
+    [string]$Version = '1.4.9.0',
     [string]$Iscc = '',
     [switch]$PortableOnly
 )
@@ -22,6 +22,7 @@ $required = [ordered]@{
   'tools\prepare_whisper.ps1' = 'tools\prepare_whisper.ps1'
   'tools\Install-models.cmd' = 'Install-models.cmd'
   'README.md' = 'README.md'
+  'tools\TINYASR-MODEL-NOTICES.txt' = 'licenses\TINYASR-MODEL-NOTICES.txt'
   '..\packaging\icon.ico' = 'SMART.ico'
 }
 foreach ($source in $required.Keys) {
@@ -29,6 +30,37 @@ foreach ($source in $required.Keys) {
   if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package file not found: $path" }
   Copy-Item -LiteralPath $path -Destination (Join-Path $stage $required[$source])
 }
+# Bundle only the default TinyASR official pinned models. The staging
+# folder is freshly created by this invocation; neither users' downloaded
+# model files nor compressed source caches are altered.
+$modelStage = Join-Path $stage 'models'
+New-Item -ItemType Directory -Force $modelStage | Out-Null
+$modelFiles = @('en-ru-uk.tzf','silero_vad.onnx','tinylid.bin')
+foreach ($model in $modelFiles) {
+  $archiveName = "$model.gz"
+  $cached = Join-Path "$Native\models" $archiveName
+  if (Test-Path -LiteralPath $cached -PathType Leaf) {
+    Copy-Item -LiteralPath $cached -Destination (Join-Path $modelStage $archiveName)
+  }
+}
+& "$stage\tools\prepare_models.ps1" -Destination $stage
+# These decompressed hashes were independently derived from the verified
+# upstream compressed archives and checked against the extracted installer.
+$expectedModels = @{
+  'en-ru-uk.tzf' = '78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69'
+  'silero_vad.onnx' = 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31'
+  'tinylid.bin' = 'fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc'
+}
+$modelNotices = Join-Path "$stage\licenses" 'TINYASR-MODEL-SHA256SUMS.txt'
+$modelDigests = foreach ($model in $modelFiles) {
+  $output = Join-Path $modelStage $model
+  if (!(Test-Path -LiteralPath $output -PathType Leaf) -or (Get-Item -LiteralPath $output).Length -le 0) {throw "Missing or empty verified model: $model"}
+  $hash=(Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($hash -ne $expectedModels[$model]) {throw "Decompressed model checksum mismatch: $model"}
+  "$hash  $model"
+  Remove-Item -LiteralPath (Join-Path $modelStage "$model.gz")
+}
+$modelDigests | Set-Content -LiteralPath $modelNotices -Encoding ASCII
 # Record direct and transitive Cargo dependency license metadata and include their
 # actual license/notice files. The target filter prevents unrelated platform packages.
 $metadataJson = & cargo metadata --manifest-path "$Native\Cargo.toml" --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc
