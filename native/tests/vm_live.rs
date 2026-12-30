@@ -34,15 +34,15 @@ unsafe fn devices() -> (u32,u32) {
     for id in 0..waveInGetNumDevs() {
         let mut c: WAVEINCAPSW=zeroed();
         if waveInGetDevCapsW(id as usize,&mut c,size_of::<WAVEINCAPSW>() as u32)==0 {
-            let n=name(&c.szPname); eprintln!("input {id}: {n}");
+            let arr=c.szPname; let n=name(&arr); eprintln!("input {id}: {n}");
             if n.to_ascii_lowercase().contains("cable output") { capture=Some(id); }
         }
     }
     for id in 0..waveOutGetNumDevs() {
         let mut c: WAVEOUTCAPSW=zeroed();
         if waveOutGetDevCapsW(id as usize,&mut c,size_of::<WAVEOUTCAPSW>() as u32)==0 {
-            let n=name(&c.szPname); eprintln!("output {id}: {n}");
-            if n.to_ascii_lowercase().contains("cable input") && !n.to_ascii_lowercase().contains("16ch") { play=Some(id); }
+            let arr=c.szPname; let n=name(&arr); eprintln!("output {id}: {n}");
+            let nl=n.to_ascii_lowercase(); if (nl.contains("cable input") && !nl.contains("16ch")) || (nl.contains("speakers") && nl.contains("vb-audio")) { play=Some(id); }
         }
     }
     (capture.expect("no VB-CABLE capture endpoint"),play.expect("no VB-CABLE playback endpoint"))
