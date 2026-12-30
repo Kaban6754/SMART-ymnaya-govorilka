@@ -41,7 +41,7 @@ Single-sample measurements, including model startup; not a universal performance
 
 ### Previous milestones
 
-- [Rust 1.5.0 Preview](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-preview-1.5.0) — initial Rust/TinyASR implementation, CLI and prototype pill.
+- Rust 1.5.0 Preview — initial Rust/TinyASR implementation, CLI and prototype pill (superseded and removed from Releases).
 - [Python v1.4.8](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/v1.4.8) — legacy installer, compact UI, RU/EN keyboard-layout recognition, Whisper Vulkan/CUDA/CPU. Retained separately.
 
 ---
