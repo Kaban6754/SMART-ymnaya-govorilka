@@ -2,12 +2,31 @@
 
 # SMART · CHANGELOG
 
-**1.4.8.9 RUST NATIVE EDITION**  
+**1.4.9.0 PHOENIX**  
 December 30, 2026 · Windows x64
 
-[Download installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-setup-win-x64.exe) · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-win-x64.zip) · [Release notes & checksums](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[Download installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.9.0/SMART-1.4.9.0-rust-setup-win-x64.exe) · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.9.0/SMART-1.4.9.0-rust-win-x64.zip) · [Release notes & checksums](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.9.0)
 
 </div>
+### 1.4.9.0 — PHOENIX
+
+- Restored the familiar 549×946 settings design and 270×50 floating overlay.
+- Corrected quiet speech handling with bounded, clip-safe gain; empty recognition is now explicitly reported.
+- Custom keys and chords, mouse side buttons, microphone test, speech-language selection, optional voice controls.
+- Bundled offline Telegram TinyASR assets; optional Whisper Vulkan/CPU and vocabulary prompt.
+- Restored text output options: trailing space, Enter and subtle audio cues. Clipboard is preserved.
+- 24 ordinary automated tests, eight real RU/EN normal/quiet recognitions, native test-window hotkey and Unicode insertion, clean installation and uninstall.
+- Known limits: no complete CUDA/model catalog; automatic startup and auto-update checks unavailable; no guarantee for every physical microphone.
+
+### 1.4.9.0 — ФЕНИКС
+
+- Возвращены исходные настройки SMART и компактная плавающая панель.
+- Исправлено распознавание тихой речи; понятная диагностика вместо молчаливого «успеха».
+- Свои клавиши, сочетания и боковые кнопки мыши; тест микрофона; выбор языка и движка.
+- TinyASR полностью локальный и уже в установщике; опциональный Whisper Vulkan/CPU со словарём-подсказкой.
+- Пробел, Enter и сигналы после записи; содержимое буфера обмена сохраняется.
+- Проверены 24 автоматических теста, 8 распознаваний RU/EN обычной и тихой речи, хоткей и вставка в тестовое окно, установка и удаление. Конкретный физический микрофон требует отдельной проверки.
+
 
 ---
 

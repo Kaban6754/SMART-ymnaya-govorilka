@@ -12,15 +12,15 @@
 Local voice typing for Windows: hold a key, speak, release.  
 Your text appears in the active application.
 
-[![Windows](https://img.shields.io/badge/WINDOWS-10%20%2F%2011%20X64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
-[![Rust Release](https://img.shields.io/badge/RUST-1.4.8.9-6366F1?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[![Windows](https://img.shields.io/badge/WINDOWS-10%20%2F%2011%20X64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.9.0)
+[![Rust Release](https://img.shields.io/badge/RUST-1.4.9.0-6366F1?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.9.0)
 [![Downloads](https://img.shields.io/github/downloads/Kaban6754/SMART-ymnaya-govorilka/total?style=for-the-badge&color=10B981)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases)
 [![GPU](https://img.shields.io/badge/ENGINE-TINYASR%20CPU%20%7C%20WHISPER%20VULKAN-F59E0B?style=for-the-badge)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/tree/main/native)
 [![Privacy](https://img.shields.io/badge/PRIVACY-LOCAL%20RECOGNITION-22C55E?style=for-the-badge)](#privacy)
 
-### [⬇ Download SMART 1.4.8.9 Rust for Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-setup-win-x64.exe)
+### [⬇ Download SMART 1.4.9.0 Rust for Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.9.0/SMART-1.4.9.0-rust-setup-win-x64.exe)
 
-[Release & SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9) · 2.76 MB · 14 tests passed · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-win-x64.zip) · [Changelog](CHANGELOG.md).
+[Release & SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.9.0) · ~42 MB · 24 tests passed · [Portable ZIP](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.9.0/SMART-1.4.9.0-rust-win-x64.zip) · [Changelog](CHANGELOG.md).
 
 **Legacy Python edition:** [v1.4.8 installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe) (91.1 MB) retained separately.
 
@@ -59,9 +59,9 @@ Tested on **AMD Radeon RX 7700 XT**: an 11-second English clip was recognized in
 
 ## Quick start
 
-**Recommended: [download the Rust 1.4.8.9 Windows installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-setup-win-x64.exe).**
+**Recommended: [download the Rust 1.4.9.0 Windows installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.9.0/SMART-1.4.9.0-rust-setup-win-x64.exe).**
 
-Run the installer, open SMART, select backend and microphone, apply settings, then click **Install selected model**.
+Run the installer, open SMART, select your microphone and hotkey, then save. Default TinyASR is bundled and ready offline; optional Whisper Turbo needs a separate download.
 
 **Run the legacy Python edition from source** (alternative):
 
@@ -78,9 +78,9 @@ You can also click the floating overlay to start recording and press its white s
 
 <div align="center">
 
-<img src="settings-preview.png" alt="Actual SMART settings: hotkeys, microphone, models and language" width="460">
+<img src="phoenix-settings-preview.png" alt="Actual SMART settings: hotkeys, microphone, models and language" width="460">
 
-*Real legacy Python widgets shown for reference; these are not screenshots of the new Rust GUI.*
+*Actual PHOENIX settings render from its native controls.*
 
 </div>
 
@@ -91,7 +91,7 @@ You can also click the floating overlay to start recording and press its white s
 
 ## Privacy
 
-Audio is processed locally. Vulkan uses a temporary WAV file that is deleted after recognition. The [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) is downloaded with SHA-256 verification. The original VoiceType and Python SMART installations and settings are unaffected. The Rust client does not yet include CUDA, the full upstream model catalog or an integrated updater. Real microphone/hotkey/insertion still need interactive acceptance testing.
+Audio is processed locally. Vulkan uses a temporary WAV file that is deleted after recognition. The [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) is downloaded with SHA-256 verification. The original VoiceType and Python SMART installations and settings are unaffected. The Rust client does not yet include CUDA, the full upstream model catalog or an integrated updater. CI validates native hotkey polling and Unicode insertion in a test-owned window, plus normal and quiet speech. Physical microphone behavior may differ.
 
 ## New in Rust
 
