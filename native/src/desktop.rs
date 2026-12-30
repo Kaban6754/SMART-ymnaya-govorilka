@@ -63,7 +63,7 @@ fn focused_child(target: HWND) -> HWND {
         }
     }
 }
-fn insert(target: HWND, focus: HWND, text: &str) -> Result<(), String> {
+fn insert(target: HWND, focus: HWND, text: &str, trailing_space: bool, auto_enter: bool) -> Result<(), String> {
     unsafe {
         if target == 0
             || GetForegroundWindow() != target
@@ -78,10 +78,11 @@ fn insert(target: HWND, focus: HWND, text: &str) -> Result<(), String> {
             return Err("Modifier held; text not inserted".into());
         }
         let mut inputs = Vec::new();
-        let clean: String = text
+        let mut clean: String = text
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
+        if trailing_space && !clean.ends_with(' ') { clean.push(' '); }
         for unit in clean.encode_utf16() {
             for flag in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
                 inputs.push(INPUT {
@@ -101,6 +102,16 @@ fn insert(target: HWND, focus: HWND, text: &str) -> Result<(), String> {
         if inputs.is_empty() {
             return Ok(());
         }
+        if auto_enter {
+            for flag in [0, KEYEVENTF_KEYUP] {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT {
+                        wVk: VK_RETURN, wScan: 0, dwFlags: flag, time: 0, dwExtraInfo: 0,
+                    }},
+                });
+            }
+        }
         if SendInput(
             inputs.len() as u32,
             inputs.as_ptr(),
@@ -112,6 +123,44 @@ fn insert(target: HWND, focus: HWND, text: &str) -> Result<(), String> {
         Ok(())
     }
 }
+fn play_cue(kind: usize) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    static CUES: OnceLock<[Vec<u8>; 4]> = OnceLock::new();
+    let cues = CUES.get_or_init(|| {
+        let frequencies = [[520.0, 740.0], [660.0, 480.0],
+                           [587.0, 880.0], [320.0, 240.0]];
+        frequencies.map(|notes| {
+            let rate = 22050u32;
+            let n = 1323usize; // 60ms per tone
+            let bytes = (n * 2 * 2) as u32;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&rate.to_le_bytes());
+            wav.extend_from_slice(&(rate * 2).to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&bytes.to_le_bytes());
+            for f in notes {
+                for i in 0..n {
+                    let env = (i.min(n-1-i) as f64 / 220.0).min(1.0);
+                    let x = (2.0 * std::f64::consts::PI * f * i as f64 / rate as f64).sin();
+                    wav.extend_from_slice(&((x * env * 0.12 * 32767.0) as i16).to_le_bytes());
+                }
+            }
+            wav
+        })
+    });
+    if let Some(cue) = cues.get(kind) {
+        unsafe { PlaySoundW(cue.as_ptr().cast(), 0, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
+    }
+}
+
 struct State {
     engine: Engine,
     base: PathBuf,
@@ -125,6 +174,7 @@ struct State {
     taskbar_message: u32,
     target_focus: HWND,
     last_phrase: String,
+    capture_report: String,
     waveform: [f32; 11],
     custom_pressed: bool,
     dragging: bool,
@@ -150,6 +200,23 @@ impl State {
             en.into()
         }
     }
+    /// Last attempt only, no raw audio, transcript, window title, or other private content.
+    fn report_capture(&self, outcome: &str) {
+        if let Some(parent) = self.settings_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            let _ = std::fs::write(parent.join("last-dictation.txt"),
+                format!("{}\noutcome={}\n", self.capture_report, outcome));
+        }
+    }
+    fn capture_error(&mut self, hwnd: HWND, message: String, outcome: &str) {
+        self.report_capture(outcome);
+        if let Some(p) = self.panel.as_ref() {
+            p.set_status(&message);
+        }
+        self.show(hwnd, message);
+        self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+        if self.settings.beeps { play_cue(3); }
+    }
     fn show(&mut self, hwnd: HWND, s: String) {
         self.message = s;
         unsafe {
@@ -173,7 +240,8 @@ impl State {
             3 => WhisperDevice::Cpu,
             _ => return None,
         };
-        WhisperEngine::from_base(&self.base, "large-v3-turbo", device).ok()
+        WhisperEngine::from_base(&self.base, "large-v3-turbo", device)
+            .ok().map(|w| w.with_prompt(&self.settings.prompt))
     }
     fn ready(&self) -> bool {
         self.whisper()
@@ -196,7 +264,13 @@ impl State {
         if self.paused || self.waiting.is_some() || self.rec.is_some() || self.test_rec.is_some() {
             return;
         }
+        self.capture_report = format!(
+            "microphone={}\nbackend={}\nhotkey={}\ncustom_key={}\ncustom_mods={}",
+            self.settings.microphone, self.settings.backend, self.settings.hotkey,
+            self.settings.custom_key, self.settings.custom_mods,
+        );
         if !self.ready() {
+            self.report_capture("model_missing");
             self.show(
                 hwnd,
                 self.status(
@@ -214,6 +288,7 @@ impl State {
             || self.target == hwnd
             || self.panel.as_ref().is_some_and(|p| p.hwnd == self.target)
         {
+            self.report_capture("invalid_target");
             return;
         }
         self.target_focus = focused_child(self.target);
@@ -224,26 +299,28 @@ impl State {
                 .settings
                 .recognition_lang(GetKeyboardLayout(thread) as usize);
         }
+        self.capture_report.push_str(&format!("\nlanguage={}", self.lang));
         self.hide_at = None;
         match Recorder::start(self.settings.microphone) {
             Ok(rec) => {
                 self.rec = Some(rec);
+                self.report_capture("recording");
                 self.started = Instant::now();
                 self.waveform = [0.; 11];
                 self.show(
                     hwnd,
                     format!("{}  0:00", self.status("Listening", "Запись")),
                 );
+                if self.settings.beeps { play_cue(0); }
             }
             Err(e) => {
                 self.custom_pressed = false;
-                self.show(hwnd, e);
-                self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                self.capture_error(hwnd, e, "microphone_open_failed");
             }
         }
     }
     fn cancel_recording(&mut self, hwnd: HWND) {
-        self.rec.take();
+        if self.rec.take().is_some() { self.report_capture("cancelled"); }
         self.custom_pressed = false;
         self.idle(hwnd);
     }
@@ -255,15 +332,24 @@ impl State {
         let samples = match rec.try_finish() {
             Ok(v) => v,
             Err(e) => {
-                self.show(hwnd, e);
-                self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                self.capture_error(hwnd, e, "capture_finish_failed");
                 return;
             }
         };
+        let peak = samples.iter().fold(0.0f32, |p, &x| p.max(x.abs()));
+        let rms = (samples.iter().map(|&x| (x as f64).powi(2)).sum::<f64>()
+            / samples.len().max(1) as f64).sqrt();
+        self.capture_report.push_str(&format!(
+            "\nsamples={}\nduration_sec={:.3}\npeak={:.6}\nrms={:.6}", samples.len(),
+            samples.len() as f64 / 16000.0, peak, rms));
         if samples.len() < 3200 {
-            self.idle(hwnd);
+            self.capture_error(hwnd, self.status(
+                "Hold the hotkey while speaking",
+                "Удерживайте клавишу и говорите"), "capture_too_short");
             return;
         }
+        self.report_capture("recognizing");
+        if self.settings.beeps { play_cue(1); }
         let (tx, rx) = mpsc::channel();
         let engine = self.engine.clone();
         let whisper = self.whisper();
@@ -436,7 +522,7 @@ impl State {
             }
         }
         self.last_phrase = text.to_string();
-        insert(self.target, self.target_focus, text)
+        insert(self.target, self.target_focus, text, self.settings.trailing_space, self.settings.auto_enter)
     }
     fn tick(&mut self, hwnd: HWND) {
         unsafe {
@@ -456,7 +542,7 @@ impl State {
                         finished = true;
                     }
                     if let Some(p) = self.panel.as_ref() {
-                        p.set_mic_level(rec.peak);
+                        p.set_mic_level(rec.level);
                     }
                 }
                 if finished {
@@ -482,24 +568,27 @@ impl State {
                     self.start_recording(hwnd);
                 }
             }
-            if self.rec.is_some()
-                && (shortcut || self.paused || GetForegroundWindow() != self.target)
-            {
+            if self.rec.is_some() && (shortcut || self.paused || GetForegroundWindow() != self.target) {
+                let reason = if shortcut {"shortcut_conflict"} else if self.paused {"paused"} else {"target_changed"};
                 self.cancel_recording(hwnd);
+                self.report_capture(reason);
+                if reason == "target_changed" {
+                    self.capture_error(hwnd, self.status("Recording cancelled: window changed",
+                        "Запись отменена: изменилось окно"), reason);
+                }
             }
             let mut finished = false;
             if let Some(rec) = self.rec.as_mut() {
                 if let Err(e) = rec.collect(true) {
                     self.rec.take();
-                    self.show(hwnd, e);
-                    self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                    self.capture_error(hwnd, e, "capture_collect_failed");
                     self.last_down = down;
                     return;
                 }
                 let secs = self.started.elapsed().as_secs();
                 finished = secs >= 120 || (!down && !self.settings.toggle && !self.custom_pressed);
                 self.waveform.rotate_left(1);
-                self.waveform[10] = rec.peak;
+                self.waveform[10] = rec.level;
                 self.message = format!(
                     "{}  {}:{:02}",
                     if self.settings.russian_ui {
@@ -524,20 +613,30 @@ impl State {
                     match r.try_recv() {
                         Ok(result) => {
                             self.waiting = None;
-                            match result.and_then(|(_, text)| self.command_or_insert(&text)) {
-                                Ok(()) => {
-                                    self.idle(hwnd);
+                            match result {
+                                Ok((_, text)) if text.trim().is_empty() => {
+                                    self.capture_error(hwnd, self.status(
+                                        "No speech detected - check mic and language",
+                                        "Речь не распознана: проверьте микрофон и язык"),
+                                        "no_speech_detected");
                                 }
-                                Err(e) => {
-                                    self.show(hwnd, e);
-                                    self.hide_at = Some(Instant::now() + Duration::from_secs(5));
-                                }
+                                Ok((_, text)) => match self.command_or_insert(&text) {
+                                    Ok(()) => {
+                                        self.report_capture("recognized_inserted");
+                                        let message = self.status("Inserted", "Вставлено");
+                                        if let Some(p) = self.panel.as_ref() { p.set_status(&message); }
+                                        self.show(hwnd, message);
+                                        self.hide_at = Some(Instant::now() + Duration::from_secs(2));
+                                        if self.settings.beeps { play_cue(2); }
+                                    }
+                                    Err(e) => self.capture_error(hwnd, e, "recognized_insert_failed"),
+                                },
+                                Err(e) => self.capture_error(hwnd, e, "recognition_failed"),
                             }
                         }
                         Err(mpsc::TryRecvError::Disconnected) => {
                             self.waiting = None;
-                            self.show(hwnd, "Recognition stopped".into());
-                            self.hide_at = Some(Instant::now() + Duration::from_secs(5));
+                            self.capture_error(hwnd, "Recognition stopped".into(), "worker_disconnected");
                         }
                         Err(mpsc::TryRecvError::Empty) => {}
                     }
@@ -593,89 +692,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_PAINT => {
-            let mut ps: PAINTSTRUCT = zeroed();
-            let dc = BeginPaint(hwnd, &mut ps);
-            let mut rect: RECT = zeroed();
-            GetClientRect(hwnd, &mut rect);
-            let brush = CreateSolidBrush(0x231e21);
-            FillRect(dc, &rect, brush);
-            DeleteObject(brush);
-            SetBkMode(dc, TRANSPARENT as i32);
-            let state = ptr.as_ref();
-            let font = CreateFontW(
-                -17,
-                0,
-                0,
-                0,
-                FW_SEMIBOLD as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32,
-                CLIP_DEFAULT_PRECIS as u32,
-                CLEARTYPE_QUALITY as u32,
-                DEFAULT_PITCH as u32,
-                wide("Segoe UI").as_ptr(),
-            );
-            let old = SelectObject(dc, font);
-            let accent = if state.is_some_and(|s| s.rec.is_some()) {
-                0xc07bf5
-            } else {
-                0x9fe0a2
-            };
-            let bar = CreateSolidBrush(accent);
-            for i in 0..11 {
-                let v = state.map(|s| s.waveform[i]).unwrap_or(0.0);
-                let height = (5.0 + v.sqrt() * 28.0) as i32;
-                let x = 14 + i as i32 * 6;
-                let r = RECT {
-                    left: x,
-                    top: (48 - height) / 2,
-                    right: x + 3,
-                    bottom: (48 + height) / 2,
-                };
-                FillRect(dc, &r, bar);
-            }
-            DeleteObject(bar);
-            let title = state.map(|s| s.message.as_str()).unwrap_or("SMART");
-            let mut label = RECT {
-                left: 90,
-                top: 0,
-                right: rect.right - 56,
-                bottom: rect.bottom,
-            };
-            SetTextColor(dc, 0xf6f2f4);
-            let s = wide(title);
-            DrawTextW(
-                dc,
-                s.as_ptr(),
-                (s.len() - 1) as i32,
-                &mut label,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
-            let mut lang = RECT {
-                left: rect.right - 54,
-                top: 0,
-                right: rect.right - 10,
-                bottom: rect.bottom,
-            };
-            let tag = wide(
-                &state
-                    .map(|s| s.lang.to_uppercase())
-                    .unwrap_or_else(|| "EN".into()),
-            );
-            SetTextColor(dc, accent);
-            DrawTextW(
-                dc,
-                tag.as_ptr(),
-                (tag.len() - 1) as i32,
-                &mut lang,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-            SelectObject(dc, old);
-            DeleteObject(font);
-            EndPaint(hwnd, &ps);
+            let mut ps:PAINTSTRUCT=zeroed();
+            let dc=BeginPaint(hwnd,&mut ps);
+            gui::paint_pill(hwnd,dc,ptr.as_ref());
+            EndPaint(hwnd,&ps);
             0
         }
         TRAY_MSG if !ptr.is_null() => {
@@ -717,7 +737,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 s.dragging = false;
                 ReleaseCapture();
                 if (p.x - s.drag_origin.x).abs() + (p.y - s.drag_origin.y).abs() < 5 {
-                    s.click_pill(hwnd);
+                    let x=(lp as u32 & 0xffff) as i32;
+                    if x>=232 && s.rec.is_none() && s.waiting.is_none() && s.setup.is_none() {
+                        gui::tray_menu(hwnd,s);
+                    }else{s.click_pill(hwnd);}
+
                 }
             }
             0
@@ -766,8 +790,8 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
         }
         let mut work: RECT = zeroed();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
-        let w = 300;
-        let h = 48;
+        let w = 270;
+        let h = 50;
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(),
@@ -785,7 +809,7 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
         if hwnd == 0 {
             return Err("Cannot create overlay".into());
         }
-        SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w, h, 24, 24), 1);
+        SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w, h, 50, 50), 1);
         let settings_path = Settings::path();
         let mut settings = Settings::read(&settings_path);
         if !settings_path.exists() {
@@ -814,6 +838,7 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             taskbar_message: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             target_focus: 0,
             last_phrase: String::new(),
+            capture_report: String::new(),
             waveform: [0.; 11],
             custom_pressed: false,
             dragging: false,
@@ -838,6 +863,15 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             if panel.read_settings(&state.settings) != state.settings {
                 return Err("Settings roundtrip failed".into());
             }
+            panel.selftest_prompt_switches(&state.settings)?;
+            if let Some(path)=std::env::var_os("SMART_CAPTURE_SETTINGS_BMP") {
+                let mut sample=state.settings.clone();
+                sample.russian_ui=true;
+                sample.always_pill=true;
+                sample.backend=0;
+                panel.relabel(&sample);
+                panel.capture_preview(std::path::Path::new(&path))?;
+            }
             panel.close();
             DestroyWindow(hwnd);
             return Ok(());
@@ -860,5 +894,75 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             p.close();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod owned_window_test {
+    use super::*;
+    /// Explicit CI-only integration. Do not run this on a user's interactive desktop.
+    /// The test uses its own EDIT control and refuses to inject unless it owns focus.
+    #[test]
+    #[ignore]
+    fn unicode_insertion_and_hotkey_owned_window() {
+        assert_eq!(std::env::var("SMART_TEST_OWNED_WINDOW").as_deref(), Ok("1"));
+        unsafe {
+            struct TestWindow(HWND);
+            impl Drop for TestWindow {
+                fn drop(&mut self) { unsafe { DestroyWindow(self.0); } }
+            }
+            let hwnd = CreateWindowExW(
+                0, wide("EDIT").as_ptr(), wide("").as_ptr(),
+                WS_POPUP | WS_VISIBLE | WS_BORDER | ES_MULTILINE as u32,
+                100, 100, 480, 160, 0, 0, GetModuleHandleW(null()), null(),
+            );
+            assert_ne!(hwnd, 0, "test-owned edit creation failed");
+            let _guard = TestWindow(hwnd);
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+            assert_eq!(GetForegroundWindow(), hwnd, "CI desktop did not allow test focus");
+            assert_eq!(GetFocus(), hwnd, "test edit has no focus");
+            assert!(insert(0, 0, "never inserted", false, false).is_err());
+            // Use the ordinary insertion path on the test-owned control.
+            insert(hwnd, hwnd, "Привет / Hello", true, true).expect("Unicode injection failed");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut observed = String::new();
+            while Instant::now() < deadline {
+                let mut msg: MSG = zeroed();
+                while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let mut text = [0u16; 128];
+                let n = GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32);
+                observed = String::from_utf16_lossy(&text[..n.max(0) as usize]);
+                if observed == "Привет / Hello \r\n" { break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(observed, "Привет / Hello \r\n");
+            let mut settings = Settings::default();
+            settings.hotkey = 2; // F8; no keyboard layout dependency.
+            assert_eq!(GetForegroundWindow(), hwnd, "test lost focus before key check");
+            let key_input = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 {
+                ki: KEYBDINPUT { wVk: VK_F8, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 }
+            }};
+            assert_eq!(SendInput(1, &key_input(0), size_of::<INPUT>() as i32), 1);
+            let end = Instant::now() + Duration::from_millis(300);
+            let mut detected = false;
+            while Instant::now() < end {
+                if custom_down(&settings) { detected = true; break; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Always release the synthetic key before asserting detection.
+            let released = SendInput(1, &key_input(KEYEVENTF_KEYUP), size_of::<INPUT>() as i32);
+            assert_eq!(released, 1);
+            assert!(detected, "F8 was not observed by hotkey polling");
+            let end = Instant::now() + Duration::from_millis(300);
+            while Instant::now() < end && custom_down(&settings) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!custom_down(&settings), "F8 release not observed");
+        }
     }
 }

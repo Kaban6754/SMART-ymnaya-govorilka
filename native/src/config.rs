@@ -17,6 +17,13 @@ pub struct Settings {
     pub voice_commands: bool,
     pub backend: usize,
     pub priority: usize,
+    pub auto_enter: bool,
+    pub trailing_space: bool,
+    pub restore_clipboard: bool,
+    pub beeps: bool,
+    pub autostart: bool,
+    pub check_updates: bool,
+    pub prompt: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -29,10 +36,17 @@ impl Default for Settings {
             russian_ui: false,
             show_on_start: true,
             toggle: false,
-            always_pill: false,
+            always_pill: true,
             voice_commands: false,
             backend: 0,
             priority: 0,
+            auto_enter: false,
+            trailing_space: false,
+            restore_clipboard: true,
+            beeps: true,
+            autostart: false,
+            check_updates: false,
+            prompt: String::new(),
         }
     }
 }
@@ -77,6 +91,19 @@ impl Settings {
                     "priority" => {
                         s.priority = value.parse::<usize>().ok().filter(|x| *x < 3).unwrap_or(0)
                     }
+                    "auto_enter" => s.auto_enter = value == "1",
+                    "trailing_space" => s.trailing_space = value == "1",
+                    "restore_clipboard" => s.restore_clipboard = value != "0",
+                    "beeps" => s.beeps = value != "0",
+                    "autostart" => s.autostart = value == "1",
+                    "check_updates" => s.check_updates = value == "1",
+                    "prompt" => {
+                        s.prompt = value
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(1000)
+                            .collect()
+                    }
                     _ => {}
                 }
             }
@@ -93,7 +120,7 @@ impl Settings {
             fs::create_dir_all(parent)?;
         }
         let temp = path.with_extension("tmp");
-        fs::write(&temp, format!("hotkey={}\ncustom_key={}\ncustom_mods={}\nlanguage={}\nmicrophone={}\nrussian_ui={}\nshow_on_start={}\ntoggle={}\nalways_pill={}\nvoice_commands={}\nbackend={}\npriority={}\n", self.hotkey, self.custom_key, self.custom_mods, self.language, self.microphone, self.russian_ui as u8, self.show_on_start as u8, self.toggle as u8, self.always_pill as u8, self.voice_commands as u8, self.backend, self.priority))?;
+        fs::write(&temp, format!("hotkey={}\ncustom_key={}\ncustom_mods={}\nlanguage={}\nmicrophone={}\nrussian_ui={}\nshow_on_start={}\ntoggle={}\nalways_pill={}\nvoice_commands={}\nbackend={}\npriority={}\nauto_enter={}\ntrailing_space={}\nrestore_clipboard={}\nbeeps={}\nautostart={}\ncheck_updates={}\nprompt={}\n", self.hotkey, self.custom_key, self.custom_mods, self.language, self.microphone, self.russian_ui as u8, self.show_on_start as u8, self.toggle as u8, self.always_pill as u8, self.voice_commands as u8, self.backend, self.priority, self.auto_enter as u8, self.trailing_space as u8, self.restore_clipboard as u8, self.beeps as u8, self.autostart as u8, self.check_updates as u8, self.prompt.chars().filter(|c| !c.is_control()).take(1000).collect::<String>()))?;
         fs::rename(&temp, path)
     }
     pub fn recognition_lang(&self, layout: usize) -> &'static str {
@@ -118,6 +145,21 @@ pub fn valid_custom_key(key: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_ui_settings_keep_legacy_defaults_and_parse_new_options() {
+        let defaults = Settings::parse("");
+        assert!(defaults.always_pill && defaults.restore_clipboard && defaults.beeps);
+        assert!(
+            !defaults.auto_enter
+                && !defaults.trailing_space
+                && !defaults.autostart
+                && !defaults.check_updates
+        );
+        let s = Settings::parse("auto_enter=1\ntrailing_space=1\nrestore_clipboard=0\nbeeps=0\nautostart=1\ncheck_updates=1\nprompt=LMU, MOZA, GT3=1\n");
+        assert!(s.auto_enter && s.trailing_space && s.autostart && s.check_updates);
+        assert!(!s.restore_clipboard && !s.beeps);
+        assert_eq!(s.prompt, "LMU, MOZA, GT3=1");
+    }
     #[test]
     fn invalid_options_fall_back() {
         let s = Settings::parse(

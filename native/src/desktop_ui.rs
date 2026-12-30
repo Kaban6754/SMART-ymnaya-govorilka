@@ -24,6 +24,12 @@ const REFRESH_MIC: usize = 1009;
 const TEST_MIC: usize = 1010;
 const UPDATES: usize = 1011;
 const MODEL: usize = 1012;
+const MORE: usize = 1013;
+const UNINSTALL: usize = 1014;
+const MENU_UI_LANGUAGE: usize = 1101;
+const MENU_OPEN_SETTINGS: usize = 1102;
+const MENU_VOICE_COMMAND: usize = 1103;
+const MENU_PRIORITY: usize = 1110;
 const PRESET_FIRST: usize = 1020;
 const CAPTURE_TIMER: usize = 7701;
 const BG: COLORREF = 0x161414;
@@ -31,7 +37,7 @@ const CARD: COLORREF = 0x232020;
 const OUTLINE: COLORREF = 0x383434;
 const INPUT: COLORREF = 0x1b1919;
 const BTN: COLORREF = 0x2e2a2a;
-const BTN_FOCUS: COLORREF = 0x42404b;
+const BTN_FOCUS: COLORREF = 0x4e4949;
 const BTN_PRIMARY: COLORREF = 0x5d5656;
 const BTN_ACTIVE: COLORREF = 0x1b1b99;
 const TEXT: COLORREF = 0xf9f5f1;
@@ -117,6 +123,16 @@ pub(super) struct Panel {
     pill: HWND,
     start: HWND,
     commands: HWND,
+    auto_enter: HWND,
+    trailing_space: HWND,
+    clipboard: HWND,
+    beeps: HWND,
+    autostart: HWND,
+    check_updates: HWND,
+    prompt: HWND,
+    prompt_disabled: HWND,
+    idle_unload: HWND,
+    more: HWND,
     install: HWND,
     mic_refresh: HWND,
     mic_test: HWND,
@@ -315,24 +331,26 @@ impl Panel {
         let mut area: RECT = zeroed();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0);
         let avail_h = (area.bottom - area.top).max(500) as f32;
-        let scale = ((avail_h - 58.0) / 708.0).clamp(0.66, 1.0);
+        let scale = ((avail_h - 58.0) / 946.0)
+            .min((area.right - area.left) as f32 / 570.0)
+            .clamp(0.48, 1.0);
         let bg_brush = CreateSolidBrush(BG);
         let card_brush = CreateSolidBrush(CARD);
         let input_brush = CreateSolidBrush(INPUT);
-        let font = make_font(sc(15, scale), 400);
-        let title_font = make_font(sc(23, scale), 700);
-        let section_font = make_font(sc(15, scale), 700);
-        let small_font = make_font(sc(13, scale), 400);
+        let font = make_font(sc(12, scale), 400);
+        let title_font = make_font(sc(20, scale), 700);
+        let section_font = make_font(sc(12, scale), 700);
+        let small_font = make_font(sc(11, scale), 400);
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         let exstyle = WS_EX_APPWINDOW;
-        let mut outer = rect(0, 0, 570, 708, scale);
+        let mut outer = rect(0, 0, 549, 946, scale);
         AdjustWindowRectEx(&mut outer, style, 0, exstyle);
         let w = outer.right - outer.left;
         let h = outer.bottom - outer.top;
         let hwnd = CreateWindowExW(
             exstyle,
             class.as_ptr(),
-            wide("SMART ymnaya govorilka · PHOENIX").as_ptr(),
+            wide("SMART ymnaya govorilka — Настройки").as_ptr(),
             style,
             (area.left + area.right - w) / 2,
             (area.top + area.bottom - h) / 2,
@@ -378,6 +396,16 @@ impl Panel {
             pill: 0,
             start: 0,
             commands: 0,
+            auto_enter: 0,
+            trailing_space: 0,
+            clipboard: 0,
+            beeps: 0,
+            autostart: 0,
+            check_updates: 0,
+            prompt: 0,
+            prompt_disabled: 0,
+            idle_unload: 0,
+            more: 0,
             install: 0,
             mic_refresh: 0,
             mic_test: 0,
@@ -401,7 +429,8 @@ impl Panel {
             small_font,
         };
         use LabelRole::*;
-        // Four grouped cards follow the original SMART settings layout.
+        // Original screenshot client-area layout (549 by 946 physical pixels at scale=1).
+        // Preserve the four Qt cards, exact margins, row spacing, and rounded control geometry.
         for (en, ru, role, x, y, w, h) in [
             (
                 "SMART ymnaya govorilka",
@@ -409,147 +438,176 @@ impl Panel {
                 Title,
                 18,
                 14,
-                375,
-                32,
+                350,
+                28,
             ),
             (
-                "v1.4.9.0 · PHOENIX",
-                "v1.4.9.0 · PHOENIX",
+                "v1.4.9.0  •  Rust",
+                "v1.4.9.0  •  Rust",
                 Version,
-                405,
-                21,
-                145,
-                22,
+                355,
+                23,
+                176,
+                17,
             ),
             (
                 "ACTIVATION & HOTKEY",
                 "УПРАВЛЕНИЕ И ГОРЯЧАЯ КЛАВИША",
                 Section,
                 21,
-                52,
-                530,
-                21,
+                58,
+                510,
+                19,
             ),
-            ("Hotkey:", "Горячая клавиша:", Card, 32, 89, 116, 22),
-            ("Quick presets:", "Быстрый выбор:", Card, 32, 124, 116, 22),
-            ("Hotkey mode:", "Режим клавиши:", Card, 32, 153, 116, 24),
+            ("Hotkey:", "Горячая клавиша:", Card, 33, 104, 115, 21),
+            ("Quick presets:", "Быстрый выбор:", Card, 33, 142, 115, 21),
+            ("Hotkey mode:", "Режим клавиши:", Card, 33, 176, 115, 21),
             (
                 "Floating pill:",
                 "Плавающая кнопка:",
                 Card,
-                32,
-                187,
+                33,
+                219,
                 120,
-                24,
+                21,
             ),
-            ("MICROPHONE", "МИКРОФОН", Section, 21, 234, 530, 21),
-            ("Input device:", "Устройство ввода:", Card, 32, 270, 120, 22),
-            ("Sound level:", "Уровень звука:", Card, 32, 303, 116, 22),
+            ("MICROPHONE", "МИКРОФОН", Section, 21, 274, 510, 19),
+            ("Input device:", "Устройство ввода:", Card, 33, 320, 110, 21),
+            ("Sound level:", "Уровень звука:", Card, 33, 363, 109, 21),
             (
-                "SPEECH RECOGNITION",
-                "РАСПОЗНАВАНИЕ РЕЧИ",
+                "SPEECH RECOGNITION (ASR)",
+                "РАСПОЗНАВАНИЕ РЕЧИ (ASR)",
                 Section,
                 21,
-                344,
-                530,
-                21,
+                415,
+                510,
+                19,
             ),
-            ("Speech model:", "Модель речи:", Card, 32, 380, 116, 24),
+            ("Speech model:", "Модель речи:", Card, 33, 461, 118, 21),
             (
                 "Compute device:",
                 "Устройство расчёта:",
                 Card,
-                32,
-                412,
-                120,
-                24,
+                33,
+                504,
+                123,
+                21,
             ),
-            ("Speech language:", "Язык речи:", Card, 32, 444, 116, 24),
+            ("Speech language:", "Язык речи:", Card, 33, 547, 118, 21),
             (
-                "Priority language:",
-                "Приоритет языка:",
+                "Prompt dictionary:",
+                "Словарь-подсказка:",
                 Card,
-                32,
-                476,
-                116,
-                24,
+                33,
+                590,
+                123,
+                21,
             ),
+            ("Release VRAM:", "Освобождать VRAM:", Card, 33, 633, 123, 21),
             (
                 "TEXT & SYSTEM",
                 "ВСТАВКА ТЕКСТА И СИСТЕМА",
                 Section,
                 21,
-                553,
-                530,
-                21,
-            ),
-            (
-                "Interface language:",
-                "Язык интерфейса:",
-                Card,
-                315,
-                584,
-                223,
-                21,
+                689,
+                510,
+                19,
             ),
         ] {
             p.label(instance, en, ru, role, x, y, w, h);
         }
-        p.capture = button(hwnd, instance, font, CAPTURE, 154, 83, 250, 30, scale);
+        p.capture = button(hwnd, instance, font, CAPTURE, 152, 97, 190, 30, scale);
         p.capture_hint = child(
-            hwnd, instance, "STATIC", "", 0, 410, 88, 126, 25, 0, small_font, scale,
+            hwnd, instance, "STATIC", "", 0, 350, 103, 166, 25, 0, small_font, scale,
         );
-        let widths = [71, 68, 31, 31, 34, 132];
-        let mut x = 154;
-        for (i, w) in widths.into_iter().enumerate() {
+        // Original four visible presets; other existing F8/F10 choices remain independently configurable.
+        let positions = [
+            (152, 80),
+            (239, 77),
+            (0, 31),
+            (322, 31),
+            (0, 31),
+            (359, 114),
+        ];
+        for (i, (x, w)) in positions.into_iter().enumerate() {
             p.presets[i] = button(
                 hwnd,
                 instance,
                 small_font,
                 PRESET_FIRST + i,
                 x,
-                120,
+                136,
                 w,
-                25,
+                23,
                 scale,
             );
-            x += w + 4;
+            if i == 2 || i == 4 {
+                ShowWindow(p.presets[i], SW_HIDE);
+            }
         }
-        p.toggle = combo(hwnd, instance, font, 0, 154, 146, 382, scale);
-        p.pill = combo(hwnd, instance, font, 0, 154, 180, 382, scale);
-        p.microphone = combo(hwnd, instance, font, 0, 154, 263, 330, scale);
-        p.mic_refresh = button(hwnd, instance, font, REFRESH_MIC, 491, 262, 45, 29, scale);
-        // Owner-drawn static level meter, updated only by the explicitly invoked mic test.
+        p.toggle = combo(hwnd, instance, font, 0, 152, 168, 364, scale);
+        p.pill = combo(hwnd, instance, font, 0, 152, 211, 364, scale);
+        p.microphone = combo(hwnd, instance, font, 0, 143, 313, 329, scale);
+        p.mic_refresh = button(hwnd, instance, font, REFRESH_MIC, 482, 315, 34, 30, scale);
         p.mic_level = child(
-            hwnd, instance, "STATIC", "", 0x0000000d, 154, 298, 267, 25, 0, font, scale,
+            hwnd, instance, "STATIC", "", 0x0000000d, 143, 362, 264, 18, 0, font, scale,
         );
-        p.mic_test = button(hwnd, instance, font, TEST_MIC, 433, 296, 103, 29, scale);
-        p.model = combo(hwnd, instance, font, MODEL, 154, 373, 382, scale);
-        p.device = combo(hwnd, instance, font, 0, 154, 405, 382, scale);
-        p.language = combo(hwnd, instance, font, 0, 154, 437, 382, scale);
-        p.priority = combo(hwnd, instance, font, 0, 154, 469, 382, scale);
-        p.install = button(hwnd, instance, font, INSTALL, 32, 502, 175, 29, scale);
-        p.status = child(
-            hwnd, instance, "STATIC", "", 0, 218, 502, 318, 38, 0, small_font, scale,
+        p.mic_test = button(hwnd, instance, font, TEST_MIC, 416, 356, 100, 30, scale);
+        p.model = combo(hwnd, instance, font, MODEL, 156, 454, 360, scale);
+        p.device = combo(hwnd, instance, font, 0, 156, 497, 360, scale);
+        p.language = combo(hwnd, instance, font, 0, 156, 540, 360, scale);
+        // Whisper supports a bounded context prompt. TinyASR doesn't; it displays the
+        // explanatory disabled face while retaining the user's dictionary behind it.
+        p.prompt_disabled = child(
+            hwnd, instance, "STATIC", "", 0x0000000d, 156, 583, 360, 34, 0, font, scale,
         );
-        p.start = checkbox(hwnd, instance, font, 32, 580, 275, scale);
-        p.commands = checkbox(hwnd, instance, font, 32, 610, 275, scale);
-        p.ui = combo(hwnd, instance, font, 0, 315, 608, 221, scale);
-        p.exit = button(hwnd, instance, font, EXIT, 18, 663, 94, 32, scale);
-        p.pause = button(hwnd, instance, font, PAUSE, 118, 663, 84, 32, scale);
-        p.updates = button(hwnd, instance, font, UPDATES, 212, 663, 111, 32, scale);
-        p.hide = button(hwnd, instance, font, HIDE, 342, 663, 94, 32, scale);
-        p.apply = button(
+        p.prompt = child(
             hwnd,
             instance,
-            section_font,
-            APPLY,
-            444,
-            663,
-            108,
-            32,
+            "EDIT",
+            "",
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            166,
+            592,
+            340,
+            19,
+            0,
+            font,
             scale,
         );
+        SendMessageW(p.prompt, 0x00c5, 1000, 0); // EM_LIMITTEXT
+        EnableWindow(p.prompt_disabled, 0);
+        ShowWindow(p.prompt, SW_HIDE);
+        p.idle_unload = combo(hwnd, instance, font, 0, 156, 626, 360, scale);
+        EnableWindow(p.prompt, 0);
+        EnableWindow(p.idle_unload, 0);
+        p.auto_enter = checkbox(hwnd, instance, font, 33, 723, 483, scale);
+        p.trailing_space = checkbox(hwnd, instance, font, 33, 749, 483, scale);
+        p.clipboard = checkbox(hwnd, instance, font, 33, 775, 483, scale);
+        p.beeps = checkbox(hwnd, instance, font, 33, 801, 483, scale);
+        p.autostart = checkbox(hwnd, instance, font, 33, 827, 483, scale);
+        p.check_updates = checkbox(hwnd, instance, font, 33, 853, 483, scale);
+        EnableWindow(p.clipboard, 0); // Unicode insertion never replaces the clipboard.
+        EnableWindow(p.autostart, 0); // Kept visibly unavailable until implemented.
+        EnableWindow(p.check_updates, 0);
+        // Advanced options introduced by the Rust edition use a compact More menu.
+        p.priority = combo(hwnd, instance, font, 0, 0, 0, 1, scale);
+        p.ui = combo(hwnd, instance, font, 0, 0, 0, 1, scale);
+        p.start = checkbox(hwnd, instance, font, 0, 0, 1, scale);
+        p.commands = checkbox(hwnd, instance, font, 0, 0, 1, scale);
+        p.install = button(hwnd, instance, font, INSTALL, 0, 0, 1, 1, scale);
+        p.pause = button(hwnd, instance, font, PAUSE, 0, 0, 1, 1, scale);
+        for h in [p.priority, p.ui, p.start, p.commands, p.install, p.pause] {
+            ShowWindow(h, SW_HIDE);
+        }
+        p.status = child(
+            hwnd, instance, "STATIC", "", 0, 18, 43, 512, 15, 0, small_font, scale,
+        );
+        p.exit = button(hwnd, instance, font, UNINSTALL, 18, 898, 153, 30, scale);
+        p.updates = button(hwnd, instance, font, UPDATES, 181, 898, 96, 30, scale);
+        p.more = button(hwnd, instance, small_font, MORE, 287, 898, 56, 30, scale);
+        p.hide = button(hwnd, instance, font, HIDE, 353, 898, 68, 30, scale);
+        p.apply = button(hwnd, instance, font, APPLY, 431, 896, 100, 34, scale);
         if p.labels.iter().any(|l| l.hwnd == 0)
             || [
                 p.capture,
@@ -568,6 +626,16 @@ impl Panel {
                 p.status,
                 p.start,
                 p.commands,
+                p.auto_enter,
+                p.trailing_space,
+                p.clipboard,
+                p.beeps,
+                p.autostart,
+                p.check_updates,
+                p.prompt,
+                p.prompt_disabled,
+                p.idle_unload,
+                p.more,
                 p.ui,
                 p.exit,
                 p.pause,
@@ -587,7 +655,12 @@ impl Panel {
             p.close();
             return Err("Cannot initialize hotkey capture".into());
         }
-        if SetWindowLongPtrW(p.capture, GWLP_WNDPROC, capture_proc as usize as isize) == 0 {
+        if SetWindowLongPtrW(
+            p.capture,
+            GWLP_WNDPROC,
+            capture_proc as *const () as usize as isize,
+        ) == 0
+        {
             p.close();
             return Err("Cannot initialize hotkey capture handler".into());
         }
@@ -622,11 +695,7 @@ impl Panel {
     fn status_ready(&self, ready: bool) {
         let ru = self.russian.get();
         self.set_status(if ready {
-            tr(
-                ru,
-                "Ready · model files found",
-                "Готово · модели установлены",
-            )
+            tr(ru, "", "")
         } else {
             tr(
                 ru,
@@ -701,6 +770,16 @@ impl Panel {
             s.always_pill = combo_get(self.pill, usize::from(old.always_pill)) == 1;
             s.show_on_start = checked(self.start);
             s.voice_commands = checked(self.commands);
+            s.auto_enter = checked(self.auto_enter);
+            s.trailing_space = checked(self.trailing_space);
+            s.beeps = checked(self.beeps);
+            s.prompt = window_text(self.prompt)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(1000)
+                .collect();
+            // Autostart/update check are preserved but unavailable in this build.
+            // Preserve unsupported options without implying they alter this backend.
             s
         }
     }
@@ -715,7 +794,22 @@ impl Panel {
         });
         unsafe {
             for l in &self.labels {
-                set(l.hwnd, tr(ru, l.en, l.ru));
+                if matches!(l.role, LabelRole::Version) {
+                    set(
+                        l.hwnd,
+                        &format!(
+                            "v1.4.9.0  •  {}",
+                            match s.backend {
+                                0 => "TinyASR · CPU",
+                                2 => "Whisper · Vulkan GPU",
+                                3 => "Whisper · CPU",
+                                _ => "Whisper · Auto",
+                            }
+                        ),
+                    );
+                } else {
+                    set(l.hwnd, tr(ru, l.en, l.ru));
+                }
             }
             for (i, h) in self.presets.iter().enumerate() {
                 let name = if i == 5 {
@@ -785,7 +879,11 @@ impl Panel {
             combo_items(
                 self.language,
                 &[
-                    tr(ru, "Keyboard layout", "По раскладке клавиатуры"),
+                    tr(
+                        ru,
+                        "Keyboard layout (RU / EN)",
+                        "По раскладке клавиатуры (RU / EN)",
+                    ),
                     "English",
                     "Русский",
                     "Українська",
@@ -815,13 +913,83 @@ impl Panel {
                 ),
             );
             check(self.commands, s.voice_commands);
+            set(self.prompt, &s.prompt);
+            set(
+                self.prompt_disabled,
+                tr(ru, "Unavailable in TinyASR", "Не поддерживается TinyASR"),
+            );
+            // EM_SETCUEBANNER: only visual hint, never a stored prompt.
+            SendMessageW(
+                self.prompt,
+                0x1501,
+                0,
+                wide(tr(
+                    ru,
+                    "Optional: names, terms, nicknames",
+                    "Необязательно: имена, термины, ники (через запятую)",
+                ))
+                .as_ptr() as LPARAM,
+            );
+            self.update_prompt_visibility(s.backend != 0);
+            combo_items(
+                self.idle_unload,
+                &[tr(
+                    ru,
+                    "Immediately after recognition",
+                    "Сразу после распознавания",
+                )],
+            );
+            combo_select(self.idle_unload, 0);
+            for (h, en, rr, on) in [
+                (
+                    self.auto_enter,
+                    "Automatically press Enter after inserting text",
+                    "Автоматически нажимать Enter после вставки текста",
+                    s.auto_enter,
+                ),
+                (
+                    self.trailing_space,
+                    "Add a space after the inserted text",
+                    "Добавлять пробел в конце вставленного текста",
+                    s.trailing_space,
+                ),
+                (
+                    self.clipboard,
+                    "Preserve the clipboard during insertion",
+                    "Сохранять буфер обмена при вставке (всегда)",
+                    true,
+                ),
+                (
+                    self.beeps,
+                    "Play sounds on recording start/stop",
+                    "Звуковые сигналы старта и остановки записи",
+                    s.beeps,
+                ),
+                (
+                    self.autostart,
+                    "Start SMART with Windows (not available yet)",
+                    "Автозапуск SMART вместе с Windows (пока недоступен)",
+                    s.autostart,
+                ),
+                (
+                    self.check_updates,
+                    "Check updates on launch (not available yet)",
+                    "Проверять обновления при запуске (пока недоступно)",
+                    s.check_updates,
+                ),
+            ] {
+                set(h, tr(ru, en, rr));
+                check(h, on);
+                InvalidateRect(h, null(), 0);
+            }
             for (h, en, russian) in [
                 (self.apply, "Save", "Сохранить"),
                 (self.install, "Install model", "Установить модель"),
                 (self.mic_refresh, "R", "R"),
                 (self.mic_test, "Test", "Проверить"),
                 (self.hide, "Cancel", "Отмена"),
-                (self.exit, "Exit SMART", "Выход"),
+                (self.exit, "Uninstall application…", "Удалить приложение..."),
+                (self.more, "More…", "Ещё…"),
                 (self.updates, "Updates", "Обновления"),
             ] {
                 set(h, tr(ru, en, russian));
@@ -838,10 +1006,7 @@ impl Panel {
                 self.capture,
                 &preset_name(self.hotkey_selection.get(), self.binding.get(), ru),
             );
-            set(
-                self.capture_hint,
-                tr(ru, "Click to capture", "Нажми для замены"),
-            );
+            set(self.capture_hint, "");
             InvalidateRect(self.capture, null(), 1);
             for h in self.presets {
                 InvalidateRect(h, null(), 1);
@@ -864,7 +1029,49 @@ impl Panel {
             let whisper = combo_get(self.model, 0) != 0;
             combo_select(self.device, if whisper { 0 } else { 2 });
             EnableWindow(self.device, i32::from(whisper));
+            self.update_prompt_visibility(whisper);
         }
+    }
+    fn update_prompt_visibility(&self, whisper: bool) {
+        unsafe {
+            EnableWindow(self.prompt, i32::from(whisper));
+            ShowWindow(
+                self.prompt_disabled,
+                if whisper { SW_HIDE } else { SW_SHOWNOACTIVATE },
+            );
+            ShowWindow(
+                self.prompt,
+                if whisper { SW_SHOWNOACTIVATE } else { SW_HIDE },
+            );
+            InvalidateRect(self.hwnd, null(), 0);
+            InvalidateRect(self.prompt, null(), 0);
+        }
+    }
+    pub(super) fn selftest_prompt_switches(&self, old: &Settings) -> Result<(), String> {
+        unsafe {
+            let probe = "LMU, MOZA, GT3=1";
+            combo_select(self.model, 1);
+            self.select_model();
+            set(self.prompt, probe);
+            if self.read_settings(old).prompt != probe || IsWindowEnabled(self.prompt) == 0 {
+                return Err("Whisper dictionary control failed".into());
+            }
+            combo_select(self.model, 0);
+            self.select_model();
+            if self.read_settings(old).prompt != probe || IsWindowEnabled(self.prompt) != 0 {
+                return Err("TinyASR switch lost dictionary".into());
+            }
+            combo_select(self.model, 1);
+            self.select_model();
+            if self.read_settings(old).prompt != probe || IsWindowEnabled(self.prompt) == 0 {
+                return Err("Whisper switch lost dictionary".into());
+            }
+            self.relabel(old);
+            if self.read_settings(old) != *old {
+                return Err("Dictionary settings restore failed".into());
+            }
+        }
+        Ok(())
     }
     fn capture_active(&self) -> bool {
         self.capture_state.get() != CaptureState::Idle
@@ -1012,6 +1219,156 @@ impl Panel {
             );
         }
     }
+    /// Test-only capture of an actual settings HWND, without showing or activating it.
+    pub(super) fn capture_preview(&self, path: &std::path::Path) -> Result<(), String> {
+        unsafe {
+            let mut r: RECT = zeroed();
+            GetClientRect(self.hwnd, &mut r);
+            let width = r.right;
+            let height = r.bottom;
+            if width < 1 || height < 1 {
+                return Err("Invalid preview size".into());
+            }
+            let screen = GetDC(0);
+            let dc = CreateCompatibleDC(screen);
+            let mut bi: BITMAPINFO = zeroed();
+            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = width;
+            bi.bmiHeader.biHeight = -height;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut bits = std::ptr::null_mut();
+            let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, 0, 0);
+            if bmp == 0 || bits.is_null() {
+                DeleteDC(dc);
+                ReleaseDC(0, screen);
+                return Err("Cannot allocate screenshot".into());
+            }
+            let old = SelectObject(dc, bmp);
+            paint_background(self.hwnd, dc, Some(self));
+            // Hidden windows cannot reliably be composited by PrintWindow. Ask each actual child
+            // HWND to render using its production draw routine, using its measured rectangle,
+            // selected value, native font, enabled state, and current text.
+            let mut child = GetWindow(self.hwnd, GW_CHILD);
+            while child != 0 {
+                let style = GetWindowLongW(child, GWL_STYLE) as u32;
+                if style & WS_VISIBLE != 0 {
+                    let mut cr: RECT = zeroed();
+                    GetWindowRect(child, &mut cr);
+                    let mut pt = POINT {
+                        x: cr.left,
+                        y: cr.top,
+                    };
+                    ScreenToClient(self.hwnd, &mut pt);
+                    let client = RECT {
+                        left: 0,
+                        top: 0,
+                        right: cr.right - cr.left,
+                        bottom: cr.bottom - cr.top,
+                    };
+                    if client.right > 0 && client.bottom > 0 {
+                        let saved = SaveDC(dc);
+                        SetViewportOrgEx(dc, pt.x, pt.y, std::ptr::null_mut());
+                        IntersectClipRect(dc, 0, 0, client.right, client.bottom);
+                        let mut cls = [0u16; 30];
+                        let len = GetClassNameW(child, cls.as_mut_ptr(), 30);
+                        let cls = String::from_utf16_lossy(&cls[..len.max(0) as usize]);
+                        let font = SendMessageW(child, WM_GETFONT, 0, 0) as HFONT;
+                        let id = GetDlgCtrlID(child) as u32;
+                        let item = DrawItem {
+                            ctl_type: if cls == "Button" {
+                                DRAW_BUTTON
+                            } else {
+                                DRAW_STATIC
+                            },
+                            ctl_id: id,
+                            item_id: 0,
+                            item_action: 1,
+                            item_state: if IsWindowEnabled(child) == 0 {
+                                DRAW_DISABLED
+                            } else {
+                                0
+                            },
+                            hwnd_item: child,
+                            hdc: dc,
+                            rc_item: client,
+                            item_data: 0,
+                        };
+                        if cls == "ComboBox" {
+                            combo_face(child, dc);
+                        } else if cls == "Button" {
+                            if style & 0xf == BS_AUTOCHECKBOX as u32 {
+                                checkbox_face(child, dc);
+                            } else {
+                                draw_control(&item, Some(self));
+                            }
+                        } else if child == self.prompt {
+                            let b = CreateSolidBrush(INPUT);
+                            FillRect(dc, &client, b);
+                            DeleteObject(b);
+                            let val = window_text(child);
+                            text_in(
+                                dc,
+                                &val,
+                                client,
+                                font,
+                                TEXT,
+                                DT_LEFT
+                                    | DT_VCENTER
+                                    | DT_SINGLELINE
+                                    | DT_END_ELLIPSIS
+                                    | DT_NOPREFIX,
+                            );
+                        } else if child == self.mic_level || child == self.prompt_disabled {
+                            draw_control(&item, Some(self));
+                        } else {
+                            let role = self.labels.iter().find(|l| l.hwnd == child).map(|l| l.role);
+                            let color = match role {
+                                Some(LabelRole::Title) => 0xfcfaf8,
+                                Some(LabelRole::Version) | Some(LabelRole::CardSubtle) => SUBTLE,
+                                Some(LabelRole::Section) => SECTION,
+                                _ => MUTED,
+                            };
+                            // Static native labels align their text at the top, like Qt's compact rows.
+                            let _ = text_in(
+                                dc,
+                                &window_text(child),
+                                client,
+                                font,
+                                color,
+                                DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                            );
+                        }
+                        RestoreDC(dc, saved);
+                    }
+                }
+                child = GetWindow(child, GW_HWNDNEXT);
+            }
+            GdiFlush();
+            let pixels =
+                std::slice::from_raw_parts(bits.cast::<u8>(), width as usize * height as usize * 4);
+            let mut data = Vec::with_capacity(54 + pixels.len());
+            data.extend_from_slice(b"BM");
+            data.extend_from_slice(&((54 + pixels.len()) as u32).to_le_bytes());
+            data.extend_from_slice(&0u32.to_le_bytes());
+            data.extend_from_slice(&54u32.to_le_bytes());
+            data.extend_from_slice(&40u32.to_le_bytes());
+            data.extend_from_slice(&width.to_le_bytes());
+            data.extend_from_slice(&(-height).to_le_bytes());
+            data.extend_from_slice(&1u16.to_le_bytes());
+            data.extend_from_slice(&32u16.to_le_bytes());
+            data.extend_from_slice(&0u32.to_le_bytes());
+            data.extend_from_slice(&(pixels.len() as u32).to_le_bytes());
+            data.extend_from_slice(&[0u8; 16]);
+            data.extend_from_slice(pixels);
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            ReleaseDC(0, screen);
+            std::fs::write(path, data).map_err(|e| e.to_string())
+        }
+    }
     pub(super) fn show(&self) {
         unsafe {
             ShowWindow(self.hwnd, SW_RESTORE);
@@ -1127,8 +1484,9 @@ unsafe fn combo(
         scale,
     );
     if h != 0 {
-        SendMessageW(h, CB_SETITEMHEIGHT, usize::MAX, sc(24, scale) as LPARAM);
-        SendMessageW(h, CB_SETITEMHEIGHT, 0, sc(25, scale) as LPARAM);
+        SendMessageW(h, CB_SETITEMHEIGHT, usize::MAX, sc(28, scale) as LPARAM);
+        SendMessageW(h, CB_SETITEMHEIGHT, 0, sc(27, scale) as LPARAM);
+        install_control_paint(h, combo_paint_proc);
     }
     h
 }
@@ -1141,7 +1499,7 @@ unsafe fn checkbox(
     w: i32,
     scale: f32,
 ) -> HWND {
-    child(
+    let h = child(
         parent,
         instance,
         "BUTTON",
@@ -1150,11 +1508,13 @@ unsafe fn checkbox(
         x,
         y,
         w,
-        27,
+        25,
         0,
         font,
         scale,
-    )
+    );
+    install_control_paint(h, checkbox_paint_proc);
+    h
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn button(
@@ -1189,6 +1549,207 @@ unsafe fn window_text(hwnd: HWND) -> String {
     let read = GetWindowTextW(hwnd, v.as_mut_ptr(), v.len() as i32).max(0) as usize;
     String::from_utf16_lossy(&v[..read.min(v.len())])
 }
+// Preserve native keyboard/navigation/accessibility semantics but use the original Qt
+// palette, dimensions and control chrome instead of the default white Win32 widgets.
+unsafe fn install_control_paint(
+    h: HWND,
+    proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+) {
+    if h == 0 {
+        return;
+    }
+    let old = GetWindowLongPtrW(h, GWLP_WNDPROC);
+    if old != 0 && SetPropW(h, wide("SMARTControlPaint").as_ptr(), old) != 0 {
+        SetWindowLongPtrW(h, GWLP_WNDPROC, proc as usize as isize);
+    }
+}
+unsafe fn call_control(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let old = GetPropW(h, wide("SMARTControlPaint").as_ptr());
+    if msg == WM_NCDESTROY {
+        RemovePropW(h, wide("SMARTControlPaint").as_ptr());
+    }
+    if old != 0 {
+        CallWindowProcW(transmute::<isize, WNDPROC>(old), h, msg, wp, lp)
+    } else {
+        DefWindowProcW(h, msg, wp, lp)
+    }
+}
+unsafe fn combo_face(h: HWND, dc: HDC) {
+    let mut r: RECT = zeroed();
+    GetClientRect(h, &mut r);
+    let scale = (r.bottom as f32 / 32.0).clamp(0.42, 1.0);
+    let back = CreateSolidBrush(CARD);
+    FillRect(dc, &r, back);
+    DeleteObject(back);
+    let enabled = IsWindowEnabled(h) != 0;
+    let border = if GetFocus() == h && enabled {
+        0x7f7777
+    } else {
+        0x403b3b
+    };
+    rounded(dc, r, INPUT, border, sc(12, scale));
+    let n = SendMessageW(h, CB_GETCURSEL, 0, 0);
+    let mut content = String::new();
+    if n >= 0 {
+        let len = SendMessageW(h, CB_GETLBTEXTLEN, n as usize, 0);
+        if (0..4096).contains(&len) {
+            let mut v = vec![0u16; len as usize + 1];
+            let got = SendMessageW(h, CB_GETLBTEXT, n as usize, v.as_mut_ptr() as LPARAM);
+            if got >= 0 {
+                content = String::from_utf16_lossy(&v[..(got as usize).min(v.len())]);
+            }
+        }
+    }
+    let font = SendMessageW(h, WM_GETFONT, 0, 0) as HFONT;
+    let right = r.right - sc(19, scale);
+    let arr = RECT {
+        left: right,
+        top: 2,
+        right: r.right - 2,
+        bottom: r.bottom - 2,
+    };
+    let arr_brush = CreateSolidBrush(0x1a1818);
+    FillRect(dc, &arr, arr_brush);
+    DeleteObject(arr_brush);
+    let cx = (arr.left + arr.right) / 2;
+    let cy = r.bottom / 2;
+    let triangle = [
+        POINT {
+            x: cx - sc(4, scale),
+            y: cy - sc(2, scale),
+        },
+        POINT {
+            x: cx + sc(4, scale),
+            y: cy - sc(2, scale),
+        },
+        POINT {
+            x: cx,
+            y: cy + sc(3, scale),
+        },
+    ];
+    let brush = CreateSolidBrush(SUBTLE);
+    let pen = CreatePen(PS_SOLID, 1, SUBTLE);
+    let ob = SelectObject(dc, brush);
+    let op = SelectObject(dc, pen);
+    Polygon(dc, triangle.as_ptr(), 3);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(brush);
+    DeleteObject(pen);
+    r.left += sc(10, scale);
+    r.right = right - 2;
+    text_in(
+        dc,
+        &content,
+        r,
+        font,
+        if enabled { TEXT } else { SUBTLE },
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+}
+unsafe extern "system" fn combo_paint_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut p: PAINTSTRUCT = zeroed();
+            let dc = BeginPaint(h, &mut p);
+            combo_face(h, dc);
+            EndPaint(h, &p);
+            return 0;
+        }
+        WM_PRINTCLIENT => {
+            combo_face(h, wp as HDC);
+            return 0;
+        }
+        _ => {}
+    }
+    let result = call_control(h, msg, wp, lp);
+    if matches!(
+        msg,
+        CB_SETCURSEL
+            | WM_ENABLE
+            | WM_SETFOCUS
+            | WM_KILLFOCUS
+            | WM_KEYUP
+            | WM_LBUTTONUP
+            | WM_MOUSEWHEEL
+    ) {
+        InvalidateRect(h, null(), 0);
+    }
+    result
+}
+unsafe fn checkbox_face(h: HWND, dc: HDC) {
+    let mut r: RECT = zeroed();
+    GetClientRect(h, &mut r);
+    let scale = (r.bottom as f32 / 25.0).clamp(0.42, 1.0);
+    let back = CreateSolidBrush(CARD);
+    FillRect(dc, &r, back);
+    DeleteObject(back);
+    let on = checked(h);
+    let size = sc(19, scale);
+    let boxr = RECT {
+        left: 0,
+        top: (r.bottom - size) / 2,
+        right: size,
+        bottom: (r.bottom + size) / 2,
+    };
+    rounded(
+        dc,
+        boxr,
+        if on { BTN_PRIMARY } else { INPUT },
+        if on { SECTION } else { 0x695547 },
+        sc(8, scale),
+    );
+    r.left = size + sc(8, scale);
+    let font = SendMessageW(h, WM_GETFONT, 0, 0) as HFONT;
+    text_in(
+        dc,
+        &window_text(h),
+        r,
+        font,
+        if IsWindowEnabled(h) != 0 {
+            0xf0e8e2
+        } else {
+            SUBTLE
+        },
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    if GetFocus() == h {
+        let mut f = r;
+        InflateRect(&mut f, -1, -2);
+        DrawFocusRect(dc, &f);
+    }
+}
+unsafe extern "system" fn checkbox_paint_proc(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut p: PAINTSTRUCT = zeroed();
+            let dc = BeginPaint(h, &mut p);
+            checkbox_face(h, dc);
+            EndPaint(h, &p);
+            return 0;
+        }
+        WM_PRINTCLIENT => {
+            checkbox_face(h, wp as HDC);
+            return 0;
+        }
+        _ => {}
+    }
+    let r = call_control(h, msg, wp, lp);
+    if matches!(
+        msg,
+        BM_SETCHECK | WM_ENABLE | WM_SETTEXT | WM_SETFOCUS | WM_KILLFOCUS | WM_KEYUP | WM_LBUTTONUP
+    ) {
+        InvalidateRect(h, null(), 0);
+    }
+    r
+}
 unsafe fn paint_background(hwnd: HWND, dc: HDC, p: Option<&Panel>) {
     let mut r: RECT = zeroed();
     GetClientRect(hwnd, &mut r);
@@ -1197,13 +1758,14 @@ unsafe fn paint_background(hwnd: HWND, dc: HDC, p: Option<&Panel>) {
     DeleteObject(back);
     let s = p.map(|p| p.scale).unwrap_or(1.0);
     for (x, y, w, h) in [
-        (18, 72, 534, 151),
-        (18, 252, 534, 78),
-        (18, 363, 534, 179),
-        (18, 573, 534, 78),
+        (18, 84, 513, 174),
+        (18, 300, 513, 99),
+        (18, 441, 513, 232),
+        (18, 715, 513, 171),
     ] {
-        rounded(dc, rect(x, y, w, h, s), CARD, OUTLINE, sc(14, s));
+        rounded(dc, rect(x, y, w, h, s), CARD, OUTLINE, sc(20, s));
     }
+    rounded(dc, rect(156, 583, 360, 34, s), INPUT, 0x403b3b, sc(12, s));
 }
 unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
     let s = p.map(|p| p.scale).unwrap_or(1.0);
@@ -1211,35 +1773,34 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
     if d.ctl_type == DRAW_BUTTON {
         let r = d.rc_item;
         let active = p.is_some_and(|p| d.ctl_id as usize == CAPTURE && p.capture_active());
-        let chosen = p.is_some_and(|p| {
-            let id = d.ctl_id as usize;
-            if id == PRESET_FIRST + 5 {
-                p.hotkey_selection.get() == 5
-                    && p.binding.get()
-                        == (Chord {
-                            key: VK_SPACE,
-                            mods: 5,
-                        })
-            } else {
-                (PRESET_FIRST..PRESET_FIRST + 5).contains(&id)
-                    && p.hotkey_selection.get() == id - PRESET_FIRST
-            }
-        });
         let (bg, border) = if active {
             (BTN_ACTIVE, 0x4444ef)
         } else if d.ctl_id as usize == APPLY {
             (BTN_PRIMARY, 0x7f7777)
-        } else if d.ctl_id as usize == EXIT {
+        } else if d.ctl_id as usize == UNINSTALL {
             (0x1a162a, 0x1d1d7f)
-        } else if d.item_state & DRAW_SELECTED != 0 || chosen {
+        } else if d.item_state & DRAW_SELECTED != 0 {
             (BTN_FOCUS, 0x7f7777)
         } else {
             (BTN, 0x433e3e)
         };
-        rounded(d.hdc, r, bg, border, sc(9, s));
+        rounded(
+            d.hdc,
+            r,
+            bg,
+            border,
+            sc(
+                if (PRESET_FIRST..PRESET_FIRST + 6).contains(&(d.ctl_id as usize)) {
+                    10
+                } else {
+                    14
+                },
+                s,
+            ),
+        );
         let color = if d.item_state & DRAW_DISABLED != 0 {
             SUBTLE
-        } else if d.ctl_id as usize == EXIT {
+        } else if d.ctl_id as usize == UNINSTALL {
             0xa5a5fc
         } else {
             TEXT
@@ -1292,9 +1853,22 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
             }
         }
     } else if d.ctl_type == DRAW_STATIC {
-        if let Some(p) = p.filter(|p| d.hwnd_item == p.mic_level) {
+        if let Some(p) = p.filter(|p| d.hwnd_item == p.prompt_disabled) {
             let mut r = d.rc_item;
-            rounded(d.hdc, r, INPUT, OUTLINE, sc(6, s));
+            rounded(d.hdc, r, INPUT, 0x403b3b, sc(12, s));
+            r.left += sc(12, s);
+            text_in(
+                d.hdc,
+                &window_text(d.hwnd_item),
+                r,
+                font,
+                SUBTLE,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            let _ = p;
+        } else if let Some(p) = p.filter(|p| d.hwnd_item == p.mic_level) {
+            let mut r = d.rc_item;
+            rounded(d.hdc, r, INPUT, 0x403b3b, sc(10, s));
             InflateRect(&mut r, -2, -2);
             let v = p.mic_value.get();
             let mut bar = r;
@@ -1302,14 +1876,6 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
             if bar.right > bar.left {
                 rounded(d.hdc, bar, LEVEL, LEVEL, sc(5, s));
             }
-            text_in(
-                d.hdc,
-                &format!("{:.0}%", v * 100.),
-                r,
-                p.small_font,
-                TEXT,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
         }
     }
 }
@@ -1365,6 +1931,100 @@ unsafe extern "system" fn capture_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         DefWindowProcW(hwnd, msg, wp, lp)
     }
 }
+unsafe fn show_more(hwnd: HWND, overlay: HWND, p: &Panel, state: &mut State) {
+    let menu = CreatePopupMenu();
+    if menu == 0 {
+        return;
+    }
+    let ru = p.russian.get();
+    let add = |id: usize, label: &str, on: bool, enabled: bool| {
+        AppendMenuW(
+            menu,
+            MF_STRING
+                | if on { MF_CHECKED } else { MF_UNCHECKED }
+                | if enabled { MF_ENABLED } else { MF_GRAYED },
+            id,
+            wide(label).as_ptr(),
+        );
+    };
+    add(
+        INSTALL,
+        tr(ru, "Install selected model", "Установить выбранную модель"),
+        false,
+        IsWindowEnabled(p.install) != 0,
+    );
+    add(
+        PAUSE,
+        tr(
+            ru,
+            if state.paused {
+                "Resume dictation"
+            } else {
+                "Pause dictation"
+            },
+            if state.paused {
+                "Возобновить диктовку"
+            } else {
+                "Приостановить диктовку"
+            },
+        ),
+        false,
+        true,
+    );
+    add(
+        MENU_UI_LANGUAGE,
+        tr(ru, "Russian interface", "Русский интерфейс"),
+        combo_get(p.ui, 0) == 1,
+        true,
+    );
+    add(
+        MENU_OPEN_SETTINGS,
+        tr(ru, "Open settings on launch", "Настройки при запуске"),
+        checked(p.start),
+        true,
+    );
+    add(
+        MENU_VOICE_COMMAND,
+        tr(
+            ru,
+            "Enable safe voice commands",
+            "Разрешить безопасные голосовые команды",
+        ),
+        checked(p.commands),
+        true,
+    );
+    for (i, t) in ["English", "Русский", "Українська"].into_iter().enumerate() {
+        add(
+            MENU_PRIORITY + i,
+            &format!("{}: {t}", tr(ru, "Fallback language", "Приоритет языка")),
+            combo_get(p.priority, 0) == i,
+            true,
+        );
+    }
+    let mut r: RECT = zeroed();
+    GetWindowRect(p.more, &mut r);
+    let id = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_NONOTIFY,
+        r.left,
+        r.bottom,
+        0,
+        hwnd,
+        null(),
+    ) as usize;
+    DestroyMenu(menu);
+    match id {
+        INSTALL | PAUSE => {
+            PostMessageW(hwnd, WM_COMMAND, id, 0);
+        }
+        MENU_UI_LANGUAGE => combo_select(p.ui, 1 - combo_get(p.ui, 0).min(1)),
+        MENU_OPEN_SETTINGS => check(p.start, !checked(p.start)),
+        MENU_VOICE_COMMAND => check(p.commands, !checked(p.commands)),
+        MENU_PRIORITY..=1112 => combo_select(p.priority, id - MENU_PRIORITY),
+        _ => {}
+    }
+    let _ = overlay;
+}
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     let overlay = GetPropW(hwnd, wide("SMARTOverlay").as_ptr());
@@ -1373,6 +2033,10 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_ERASEBKGND => {
             paint_background(hwnd, wp as HDC, panel);
             1
+        }
+        WM_PRINTCLIENT => {
+            paint_background(hwnd, wp as HDC, panel);
+            0
         }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
@@ -1397,7 +2061,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if let Some(p) = panel {
                 let h = lp as HWND;
                 let role = p.labels.iter().find(|l| l.hwnd == h).map(|l| l.role);
-                let (color, bg, brush) = if msg == WM_CTLCOLORLISTBOX || msg == WM_CTLCOLOREDIT {
+                let (color, bg, brush) = if h == p.status {
+                    (SUBTLE, BG, p.bg_brush)
+                } else if h == p.prompt {
+                    (TEXT, INPUT, p.input_brush)
+                } else if h == p.prompt_disabled {
+                    (SUBTLE, INPUT, p.input_brush)
+                } else if msg == WM_CTLCOLORLISTBOX || msg == WM_CTLCOLOREDIT {
                     (TEXT, INPUT, p.input_brush)
                 } else {
                     match role {
@@ -1500,6 +2170,52 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         }
                     }
                 }
+                MORE => {
+                    if let Some(p) = panel {
+                        show_more(hwnd, overlay, p, &mut *ptr);
+                    }
+                }
+                UNINSTALL => {
+                    let uninstall = (*ptr).base.join("unins000.exe");
+                    let ru = (*ptr).settings.russian_ui;
+                    if !uninstall.is_file() {
+                        MessageBoxW(
+                            hwnd,
+                            wide(tr(
+                                ru,
+                                "Portable edition: close SMART, then remove its folder if desired.",
+                                "Portable-версия: закройте SMART и при желании удалите её папку.",
+                            ))
+                            .as_ptr(),
+                            wide("SMART").as_ptr(),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
+                    } else if MessageBoxW(
+                        hwnd,
+                        wide(tr(
+                            ru,
+                            "Launch the SMART uninstaller?",
+                            "Запустить удаление SMART?",
+                        ))
+                        .as_ptr(),
+                        wide("SMART").as_ptr(),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    ) == IDYES
+                    {
+                        let path = uninstall.to_string_lossy();
+                        if ShellExecuteW(
+                            hwnd,
+                            wide("open").as_ptr(),
+                            wide(&path).as_ptr(),
+                            null(),
+                            null(),
+                            SW_SHOWNORMAL,
+                        ) > 32
+                        {
+                            PostMessageW(overlay, WM_CLOSE, 0, 0);
+                        }
+                    }
+                }
                 EXIT => {
                     PostMessageW(overlay, WM_CLOSE, 0, 0);
                 }
@@ -1525,6 +2241,250 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+// The exact original SMART floating-pill layout: 270 × 50, gray mic disc,
+// title/detail on two lines, recording waveform/time, status glyph or menu at right.
+pub(super) unsafe fn paint_pill(hwnd: HWND, dc: HDC, state: Option<&State>) {
+    let mut r: RECT = zeroed();
+    GetClientRect(hwnd, &mut r);
+    // Qt preview has a subtle neutral dark gradient and a one-pixel silver border.
+    let clip = CreateRoundRectRgn(0, 0, r.right, r.bottom, 50, 50);
+    SelectClipRgn(dc, clip);
+    for y in 0..r.bottom {
+        let v = (35 - (12 * y / r.bottom.max(1))) as u32;
+        let color = v | (v << 8) | ((v + 1) << 16);
+        let b = CreateSolidBrush(color);
+        FillRect(
+            dc,
+            &RECT {
+                left: 0,
+                top: y,
+                right: r.right,
+                bottom: y + 1,
+            },
+            b,
+        );
+        DeleteObject(b);
+    }
+    let pen = CreatePen(PS_SOLID, 1, 0x444040);
+    let oldp = SelectObject(dc, pen);
+    let oldb = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, 0, 0, r.right, r.bottom, 50, 50);
+    SelectObject(dc, oldp);
+    SelectObject(dc, oldb);
+    DeleteObject(pen);
+    let ru = state.is_some_and(|s| s.settings.russian_ui);
+    let recording = state.is_some_and(|s| s.rec.is_some());
+    let recognizing = state.is_some_and(|s| s.waiting.is_some());
+    let loading = state.is_some_and(|s| s.setup.is_some());
+    let message = state.map(|s| s.message.as_str()).unwrap_or("SMART");
+    let inserted = message == "Inserted" || message == "Вставлено";
+    let idle = state.is_none()
+        || message == "Ready to dictate"
+        || message == "Готов к диктовке"
+        || message == "SMART";
+    let error = !recording && !recognizing && !loading && !inserted && !idle;
+    let label = if recording {
+        tr(ru, "Listening", "Слушаю")
+    } else if recognizing {
+        tr(ru, "Recognizing", "Распознаю")
+    } else if loading {
+        tr(ru, "Loading", "Загрузка")
+    } else if inserted {
+        tr(ru, "Inserted", "Вставлено")
+    } else if error {
+        tr(ru, "Dictation error", "Ошибка диктовки")
+    } else {
+        tr(ru, "SMART voice typing", "SMART говорилка")
+    };
+    let label = if recording {
+        format!(
+            "{label}  ·  {}",
+            state.map(|s| s.lang.to_uppercase()).unwrap_or_default()
+        )
+    } else {
+        label.into()
+    };
+    let font = make_font(13, 600);
+    let detail_font = make_font(11, 400);
+    let backend = state
+        .map(|s| {
+            if s.settings.backend == 0 {
+                "TinyASR"
+            } else {
+                "Whisper"
+            }
+        })
+        .unwrap_or("TinyASR");
+    let hotkey = state
+        .map(|s| {
+            preset_name(
+                s.settings.hotkey,
+                Chord {
+                    key: s.settings.custom_key,
+                    mods: s.settings.custom_mods,
+                },
+                ru,
+            )
+        })
+        .unwrap_or_else(|| "Right Ctrl".into());
+    let detail = if recognizing {
+        format!(
+            "{backend}  ·  {}",
+            state.map(|s| s.lang.to_uppercase()).unwrap_or_default()
+        )
+    } else if loading {
+        format!("{} {backend}", tr(ru, "Preparing", "Подготовка"))
+    } else if inserted {
+        tr(ru, "Dictation complete", "Диктовка завершена").into()
+    } else if error {
+        message.into()
+    } else {
+        format!("{hotkey}  ·  {}", tr(ru, "Dictation", "Диктовка"))
+    };
+    // Left circular background at original relative position (9,9) size 32.
+    let disc = CreateSolidBrush(0x413f3f);
+    let op = SelectObject(dc, GetStockObject(NULL_PEN));
+    let ob = SelectObject(dc, disc);
+    Ellipse(dc, 9, 9, 41, 41);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(disc);
+    let draw_ellipse = |x1, y1, x2, y2, c| {
+        let b = CreateSolidBrush(c);
+        let o = SelectObject(dc, b);
+        let op = SelectObject(dc, GetStockObject(NULL_PEN));
+        Ellipse(dc, x1, y1, x2, y2);
+        SelectObject(dc, o);
+        SelectObject(dc, op);
+        DeleteObject(b);
+    };
+    let line = |x1, y1, x2, y2, c, width| {
+        let p = CreatePen(PS_SOLID, width, c);
+        let o = SelectObject(dc, p);
+        MoveToEx(dc, x1, y1, std::ptr::null_mut());
+        LineTo(dc, x2, y2);
+        SelectObject(dc, o);
+        DeleteObject(p);
+    };
+    if recording {
+        draw_ellipse(20, 20, 30, 30, 0x636bff);
+    } else if inserted {
+        line(18, 25, 23, 29, 0xa9d88d, 2);
+        line(23, 29, 32, 20, 0xa9d88d, 2);
+    } else if error {
+        line(25, 17, 25, 28, 0x8e92ff, 2);
+        draw_ellipse(24, 30, 27, 33, 0x8e92ff);
+    } else {
+        rounded(
+            dc,
+            RECT {
+                left: 22,
+                top: 17,
+                right: 28,
+                bottom: 29,
+            },
+            0xf7f5f1,
+            0xf7f5f1,
+            6,
+        );
+        let p = CreatePen(PS_SOLID, 1, 0xf7f5f1);
+        let op = SelectObject(dc, p);
+        Arc(dc, 18, 19, 32, 34, 32, 25, 18, 25);
+        SelectObject(dc, op);
+        DeleteObject(p);
+        line(25, 32, 25, 36, 0xf7f5f1, 1);
+        line(20, 36, 30, 36, 0xf7f5f1, 1);
+    }
+    text_in(
+        dc,
+        &label,
+        RECT {
+            left: 49,
+            top: 8,
+            right: 245,
+            bottom: 27,
+        },
+        font,
+        if error { 0x9ca9ff } else { 0xfcfaf8 },
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    if recording {
+        for i in 0..11 {
+            let v = state.map(|s| s.waveform[i]).unwrap_or(0.0);
+            let h = (5.0 + v.sqrt() * 11.0).round() as i32;
+            let x = 49 + i as i32 * 5;
+            rounded(
+                dc,
+                RECT {
+                    left: x,
+                    top: 35 - h / 2,
+                    right: x + 3,
+                    bottom: 35 + (h + 1) / 2,
+                },
+                0xf3eeeb,
+                0xf3eeeb,
+                3,
+            );
+        }
+        let secs = state.map(|s| s.started.elapsed().as_secs()).unwrap_or(0);
+        text_in(
+            dc,
+            &format!("{:02}:{:02}", secs / 60, secs % 60),
+            RECT {
+                left: 111,
+                top: 27,
+                right: 180,
+                bottom: 44,
+            },
+            detail_font,
+            SUBTLE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        draw_ellipse(231, 10, 261, 40, 0xf6f5f5);
+        rounded(
+            dc,
+            RECT {
+                left: 241,
+                top: 20,
+                right: 251,
+                bottom: 30,
+            },
+            INPUT,
+            INPUT,
+            3,
+        );
+    } else {
+        text_in(
+            dc,
+            &detail,
+            RECT {
+                left: 49,
+                top: 26,
+                right: 234,
+                bottom: 44,
+            },
+            detail_font,
+            SUBTLE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        if recognizing || loading {
+            let p = CreatePen(PS_SOLID, 2, 0xdfd7d2);
+            let o = SelectObject(dc, p);
+            Arc(dc, 237, 17, 255, 35, 255, 26, 245, 35);
+            SelectObject(dc, o);
+            DeleteObject(p);
+        } else if !inserted && !error {
+            for y in [20, 24, 28] {
+                draw_ellipse(245, y, 247, y + 2, 0x858080);
+            }
+        }
+    }
+    DeleteObject(font);
+    DeleteObject(detail_font);
+    SelectClipRgn(dc, 0);
+    DeleteObject(clip);
 }
 
 pub(super) fn tray_icon(hwnd: HWND, icon: HICON, add: bool) -> bool {

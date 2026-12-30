@@ -1,5 +1,5 @@
 //! Optional, separately installed Whisper.cpp local backend. Not CUDA.
-use super::{read_response, run_with_timeout, TempDir, MAX_SAMPLES, MIN_SPEECH_SAMPLES};
+use super::{prepare_speech, read_response, run_with_timeout, TempDir, MAX_SAMPLES};
 use std::{
     fs,
     io::{BufWriter, Write},
@@ -64,6 +64,7 @@ pub struct WhisperEngine {
     runtime: PathBuf,
     model: PathBuf,
     device: WhisperDevice,
+    prompt: String,
 }
 
 impl WhisperEngine {
@@ -76,7 +77,17 @@ impl WhisperEngine {
             runtime: base.join("vulkan_runtime"),
             model: base.join("models/vulkan").join(filename),
             device,
+            prompt: String::new(),
         })
+    }
+
+    pub fn with_prompt(mut self, prompt: &str) -> Self {
+        self.prompt = prompt
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(256)
+            .collect();
+        self
     }
 
     pub fn missing_assets(&self) -> Vec<PathBuf> {
@@ -99,12 +110,7 @@ impl WhisperEngine {
         if !matches!(language, "auto" | "auto_all" | "ru_en") && !fixed(language) {
             return Err("Unsupported Whisper language".into());
         }
-        let rms2 = samples
-            .iter()
-            .map(|x| (x.clamp(-1., 1.) as f64).powi(2))
-            .sum::<f64>()
-            / samples.len() as f64;
-        if samples.len() < MIN_SPEECH_SAMPLES || rms2 < 0.0015f64.powi(2) {
+        let Some(samples) = prepare_speech(samples) else {
             return Ok(WhisperResult {
                 language: if fixed(language) {
                     language.into()
@@ -114,7 +120,7 @@ impl WhisperEngine {
                 text: String::new(),
                 backend: "none",
             });
-        }
+        };
         let missing = self.missing_assets();
         if !missing.is_empty() {
             return Err(format!(
@@ -128,7 +134,7 @@ impl WhisperEngine {
         }
         let guard = TempDir::create()?;
         let audio_path = guard.0.join("audio.wav");
-        write_wav(&audio_path, samples)?;
+        write_wav(&audio_path, &samples)?;
         let mode = if fixed(language) { language } else { "auto" };
         let mut result = match self.device {
             WhisperDevice::Cpu => self.infer(&guard, mode, false, samples.len()),
@@ -181,6 +187,9 @@ impl WhisperEngine {
             .stderr(Stdio::from(
                 fs::File::create(&err).map_err(|e| e.to_string())?,
             ));
+        if !self.prompt.trim().is_empty() {
+            command.arg("--prompt").arg(&self.prompt);
+        }
         if gpu {
             command.args(["-dev", "0"]);
         } else {

@@ -21,6 +21,12 @@ jobs:
           rustup override set 1.100.1
           cargo test --locked
           cargo build --locked --release --bins
+      - name: Verify native hotkey and Unicode insertion in test-owned window
+        working-directory: native
+        shell: pwsh
+        env:
+          SMART_TEST_OWNED_WINDOW: '1'
+        run: cargo test --locked --bin smart-govorilka desktop::owned_window_test::unicode_insertion_and_hotkey_owned_window -- --ignored --nocapture
       - name: Build pinned official TinyASR adapter
         working-directory: native
         run: ./tools/build_tinyasr.ps1
@@ -66,8 +72,23 @@ jobs:
             $seen[$model] = $true
             if ((Get-FileHash -LiteralPath "$installDir\models\$model" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {throw "Installed TinyASR model digest mismatch: $model"}
           }
+          $env:SMART_CAPTURE_SETTINGS_BMP = Join-Path $PWD 'target\phoenix-settings-preview.bmp'
           $guiSmoke = Start-Process -FilePath "$installDir\SMART.exe" -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if (!(Test-Path -LiteralPath $env:SMART_CAPTURE_SETTINGS_BMP)) {throw 'No actual settings render generated'}
+          Remove-Item Env:SMART_CAPTURE_SETTINGS_BMP
           if ($guiSmoke.ExitCode -ne 0) {throw "Installed GUI self-test failed: $($guiSmoke.ExitCode)"}
+          # Verify actual installed model and audio path, including quiet (-40 dB) speech.
+          $en = Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
+          $ru = Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav' -OutFile $en
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/spaces/k2-fsa/automatic-speech-recognition/resolve/main/test_wavs/russian/test.wav' -OutFile $ru
+          if ((Get-FileHash $en -Algorithm SHA256).Hash.ToLowerInvariant() -ne '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') {throw 'English fixture hash mismatch'}
+          if ((Get-FileHash $ru -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd6e768803b3bc3afcb08326677f3bb872c9beeed29af40d3579bcc14e74484f8') {throw 'Russian fixture hash mismatch'}
+          $env:SMART_TEST_ASSETS = $installDir
+          $env:SMART_TEST_EN_WAV = $en
+          $env:SMART_TEST_RU_WAV = $ru
+          cargo test --locked --lib tests::public_speech_samples -- --ignored --nocapture
+          if ($LASTEXITCODE) {throw 'Installed model normal/quiet speech integration failed'}
           $sentinel = Join-Path $installDir 'configuration-preserve-test.ini'
           'test settings' | Set-Content -LiteralPath $sentinel
           $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' | Select-Object -First 1
@@ -86,6 +107,11 @@ jobs:
             native/target/SMART-1.4.9.0-rust-win-x64.zip
             native/target/SMART-1.4.9.0-rust-setup-win-x64.exe
             native/target/SMART-1.4.9.0-rust-SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PHOENIX-settings-render
+          path: native/target/phoenix-settings-preview.bmp
           if-no-files-found: error
   publish-release:
     runs-on: windows-latest

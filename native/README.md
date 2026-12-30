@@ -4,6 +4,14 @@
 
 **Telegram TinyASR** is the lightweight default (CPU, EN/RU/UK, ~37.4 MiB model downloads). **Whisper Turbo** is optional: AMD/Intel/NVIDIA Vulkan where supported or CPU fallback. The Turbo model is approximately 547 MiB; CPU inference can be much slower. CUDA and the complete upstream nine-model catalog are not implemented in the Rust edition.
 
+## PHOENIX recovery build
+
+- Restores the previous SMART settings layout and compact floating pill; custom key combinations and mouse-side buttons remain supported.
+- TinyASR and Whisper now detect speech in short windows instead of rejecting an entire quiet recording. Bounded automatic gain helps on low-level microphones; silence remains silent.
+- The microphone meter is more sensitive. An empty recognition is reported as an error instead of success; the last attempt records only device/backend/language, duration/level and outcome in the local Rust settings directory (no audio, transcript, or window title).
+- Optional Enter, trailing space and start/stop sound cues return. Clipboard contents are always preserved by Unicode input. Whisper supports the vocabulary prompt; TinyASR does not. The current native worker releases resources immediately after recognition. Automatic Windows startup and scheduled update checks are not yet implemented; the Updates button opens the release page.
+- Clean Windows CI tests the installed package, public RU/EN recordings at normal and -40 dB volume, and an isolated test-owned text window for hotkey polling and Unicode insertion. A successful CI run is not proof of every physical microphone or individual application.
+
 ## Getting started
 
 1. Install the Windows x64 setup or extract the entire portable ZIP to a writable folder.

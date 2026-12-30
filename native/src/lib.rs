@@ -15,6 +15,57 @@ const MIN_SPEECH_SAMPLES: usize = 3_200;
 const MODEL_FILES: [&str; 3] = ["en-ru-uk.tzf", "silero_vad.onnx", "tinylid.bin"];
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 
+/// Prepare captured speech without changing the system microphone gain.
+/// Silence is tested on short AC-energy windows, not the whole recording: a
+/// quiet phrase with pauses may otherwise disappear. A bounded, clip-safe
+/// gain restores a usable level for the model's own voice activity detector.
+fn prepare_speech(samples: &[f32]) -> Option<Vec<f32>> {
+    if samples.len() < MIN_SPEECH_SAMPLES {
+        return None;
+    }
+    let mean = samples
+        .iter()
+        .map(|&x| x.clamp(-1., 1.) as f64)
+        .sum::<f64>()
+        / samples.len() as f64;
+    let centered: Vec<f32> = samples
+        .iter()
+        .map(|&x| (x.clamp(-1., 1.) as f64 - mean) as f32)
+        .collect();
+    let mut active_frames = 0;
+    let mut max_rms = 0.0f64;
+    // 20ms windows, requiring at least 60ms above the input noise floor.
+    // Isolated clicks or DC bias must not be interpreted as speech.
+    for frame in centered.chunks(320) {
+        if frame.len() < 160 {
+            continue;
+        }
+        let local_mean = frame.iter().map(|&x| x as f64).sum::<f64>() / frame.len() as f64;
+        let rms = (frame
+            .iter()
+            .map(|&x| (x as f64 - local_mean).powi(2))
+            .sum::<f64>()
+            / frame.len() as f64)
+            .sqrt();
+        if rms >= 0.00015 {
+            active_frames += 1;
+            max_rms = max_rms.max(rms);
+        }
+    }
+    if active_frames < 3 {
+        return None;
+    }
+    let peak = centered.iter().fold(0.0f32, |p, &x| p.max(x.abs()));
+    // Never attenuate normal quiet-to-loud dynamics except to prevent clipping.
+    let gain = (0.075 / max_rms).clamp(1.0, 64.0).min(1.0 / peak as f64) as f32;
+    Some(
+        centered
+            .into_iter()
+            .map(|x| (x * gain).clamp(-1.0, 1.0))
+            .collect(),
+    )
+}
+
 pub fn language_from_layout(layout: usize) -> &'static str {
     match layout & 0x3ff {
         0x19 => "ru",
@@ -162,12 +213,7 @@ impl Engine {
         if samples.len() > MAX_SAMPLES {
             return Err("Audio must be at most ten minutes".into());
         }
-        let rms2 = samples
-            .iter()
-            .map(|x| (x.clamp(-1., 1.) as f64).powi(2))
-            .sum::<f64>()
-            / samples.len() as f64;
-        if samples.len() < MIN_SPEECH_SAMPLES || rms2 < 0.0015f64.powi(2) {
+        let Some(samples) = prepare_speech(samples) else {
             return Ok((
                 if matches!(language, "ru" | "en" | "uk") {
                     language.into()
@@ -176,7 +222,7 @@ impl Engine {
                 },
                 String::new(),
             ));
-        }
+        };
         let missing = self.missing_assets();
         if !missing.is_empty() {
             return Err(format!(
@@ -408,12 +454,40 @@ mod tests {
             ("ru".into(), "".into())
         );
         assert!(engine
-            .transcribe(&vec![0.1; 3200], "ru")
+            .transcribe(&vec![0.1, -0.1].repeat(1600), "ru")
             .unwrap_err()
             .contains("Missing TinyASR assets"));
         assert!(engine.transcribe(&[f32::NAN], "ru").is_err());
         assert!(engine.transcribe(&[], "ru").is_err());
         assert!(engine.transcribe(&[0.], "de").is_err());
+    }
+    #[test]
+    fn quiet_speech_preprocessing_with_pauses() {
+        let voiced: Vec<f32> = (0..6400).map(|i| (i as f32 * 0.19).sin() * 0.001).collect();
+        let mut audio = vec![0.0; 32000];
+        audio.extend_from_slice(&voiced);
+        audio.extend_from_slice(&vec![0.0; 32000]);
+        let prepared = prepare_speech(&audio).unwrap();
+        assert_eq!(prepared.len(), audio.len());
+        let peak = prepared.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(peak > 0.05 && peak <= 1.0);
+    }
+    #[test]
+    fn speech_preprocessing_silence_dc_and_click() {
+        assert!(prepare_speech(&vec![0.0; 6400]).is_none());
+        assert!(prepare_speech(&vec![0.01; 6400]).is_none());
+        let mut click = vec![0.0; 6400];
+        click[1234] = 0.99;
+        assert!(prepare_speech(&click).is_none());
+    }
+    #[test]
+    fn speech_preprocessing_preserves_normal_levels() {
+        let normal: Vec<f32> = (0..6400).map(|i| (i as f32 * 0.19).sin() * 0.7).collect();
+        let peak = prepare_speech(&normal)
+            .unwrap()
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(peak > 0.69 && peak < 0.71);
     }
     #[test]
     fn responses() {
@@ -478,6 +552,11 @@ mod tests {
                 );
                 assert_eq!(lang, fixed);
                 assert!(text.contains(expected));
+                let quiet: Vec<_> = audio.iter().map(|x| x * 0.01).collect();
+                let (quiet_lang, quiet_text) = engine.transcribe(&quiet, mode).unwrap();
+                println!("quiet {fixed}/{mode}: [{quiet_lang}] {quiet_text}");
+                assert_eq!(quiet_lang, fixed);
+                assert!(quiet_text.to_lowercase().contains(&expected.to_lowercase()));
             }
         }
     }

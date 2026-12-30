@@ -111,6 +111,7 @@ pub(crate) struct Recorder {
     format: Format,
     resample: Downsample,
     pub peak: f32,
+    pub level: f32,
 }
 
 fn select_format<T>(mut open: impl FnMut(Format) -> Result<T, u32>) -> Result<(Format, T), String> {
@@ -148,6 +149,7 @@ impl Recorder {
                 format,
                 resample: Downsample::new(format.rate),
                 peak: 0.,
+                level: 0.,
             };
             for _ in 0..BUFFER_COUNT {
                 let mut b = Buffer {
@@ -185,6 +187,7 @@ impl Recorder {
     pub(crate) fn collect(&mut self, again: bool) -> Result<(), String> {
         unsafe {
             self.peak = 0.;
+            self.level *= 0.9; // 20ms UI ticks, 100ms audio buffers: do not flash zero between packets.
             for _ in 0..self.buffers.len() {
                 let b = &mut self.buffers[self.next];
                 if !b.queued || read_volatile(addr_of!(b.header.dwFlags)) & WHDR_DONE == 0 {
@@ -193,10 +196,18 @@ impl Recorder {
                 let n = (read_volatile(addr_of!(b.header.dwBytesRecorded)) as usize / 2)
                     .min(b.samples.len());
                 b.queued = false;
+                let old_len = self.samples.len();
                 let peak =
                     self.resample
                         .push(&b.samples[..n], self.format.channels, &mut self.samples);
                 self.peak = self.peak.max(peak);
+                let new_samples = &self.samples[old_len..];
+                if !new_samples.is_empty() {
+                    let rms = (new_samples.iter().map(|&x| x * x).sum::<f32>()
+                        / new_samples.len() as f32)
+                        .sqrt();
+                    self.level = self.level.max((rms * 8.5).min(1.0));
+                }
                 if again && self.samples.len() < MAX_SAMPLES {
                     b.header.dwBytesRecorded = 0;
                     let result =
