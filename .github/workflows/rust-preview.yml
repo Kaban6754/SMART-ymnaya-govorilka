@@ -46,6 +46,8 @@ jobs:
           $env:SMART_TEST_RU_WAV=$ru
           cargo test --locked --lib tests::public_speech_samples -- --ignored --nocapture
           if ($LASTEXITCODE) {throw 'Speech validation failed'}
+          cargo test --locked --release --lib tests::persistent_public_speech -- --ignored --nocapture
+          if ($LASTEXITCODE) {throw 'Persistent speech validation failed'}
       - name: Hidden native UI initialization and render
         working-directory: native
         shell: pwsh

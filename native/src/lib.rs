@@ -1,3 +1,4 @@
+mod persistent;
 pub mod whisper;
 
 use std::{
@@ -7,7 +8,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex, TryLockError,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -209,12 +210,14 @@ pub fn parse_wav(b: &[u8]) -> Result<Vec<f32>, String> {
 pub struct Engine {
     pub runtime: PathBuf,
     pub models: PathBuf,
+    worker: Arc<Mutex<Option<persistent::Worker>>>,
 }
 impl Engine {
     pub fn from_base(base: &Path) -> Self {
         Self {
             runtime: base.join("tinyasr_runtime/smart_tinyasr.exe"),
             models: base.join("models"),
+            worker: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -224,6 +227,57 @@ impl Engine {
             .chain(MODEL_FILES.iter().map(|name| self.models.join(name)))
             .filter(|p| !p.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
             .collect()
+    }
+
+    /// Warm recognition using a private local subprocess. If an old runtime
+    /// lacks the worker protocol or crashes, retain the tested cold path.
+    /// A cancelled request never falls back, writes text, or reuses its worker.
+    pub fn transcribe_cached_cancelable(
+        &self,
+        samples: &[f32],
+        language: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(String, String), String> {
+        cancel.check()?;
+        if !matches!(language, "ru" | "en" | "uk" | "auto" | "auto_all" | "ru_en")
+            || samples.is_empty()
+            || samples.len() > MAX_SAMPLES
+            || samples.iter().any(|v| !v.is_finite())
+        {
+            return self.transcribe_cancelable(samples, language, cancel);
+        }
+        let Some(prepared) = prepare_speech(samples) else {
+            return self.transcribe_cancelable(samples, language, cancel);
+        };
+        if !self.missing_assets().is_empty() {
+            return self.transcribe_cancelable(samples, language, cancel);
+        }
+        let mut slot = loop {
+            cancel.check()?;
+            match self.worker.try_lock() {
+                Ok(g) => break g,
+                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
+                Err(TryLockError::Poisoned(_)) => {
+                    return self.transcribe_cancelable(samples, language, cancel)
+                }
+            }
+        };
+        let result = (|| {
+            if slot.is_none() {
+                *slot = Some(persistent::Worker::start(self, cancel)?);
+            }
+            slot.as_ref().unwrap().recognize(prepared, language, cancel)
+        })();
+        if result.is_err() {
+            *slot = None;
+        }
+        drop(slot);
+        if let Ok(result) = result {
+            cancel.check()?;
+            return Ok(result);
+        }
+        cancel.check()?;
+        self.transcribe_cancelable(samples, language, cancel)
     }
 
     pub fn transcribe(&self, samples: &[f32], language: &str) -> Result<(String, String), String> {
@@ -604,6 +658,118 @@ mod tests {
         ];
         b.splice(36..36, ext);
         assert_eq!(parse_wav(&b).unwrap(), vec![0.25]);
+    }
+    // Benchmark the exact desktop cached entry point with real speech, and
+    // assert that fallback did not mask a failed worker or stale recognition.
+    #[test]
+    #[ignore]
+    fn persistent_public_speech() {
+        let base = std::env::var_os("SMART_TEST_ASSETS").expect("SMART_TEST_ASSETS");
+        let engine = Engine::from_base(Path::new(&base));
+        let en =
+            parse_wav(&fs::read(std::env::var_os("SMART_TEST_EN_WAV").unwrap()).unwrap()).unwrap();
+        let ru =
+            parse_wav(&fs::read(std::env::var_os("SMART_TEST_RU_WAV").unwrap()).unwrap()).unwrap();
+        let quiet: Vec<_> = ru.iter().map(|x| x * 0.01).collect();
+        let token = CancellationToken::default();
+        let mut previous_pid = None;
+        let mut warm = Vec::new();
+        let mut cold = Vec::new();
+        for (i, (audio, lang, expected)) in [
+            (&en, "en", "country"),
+            (&ru, "ru_en", "Родион"),
+            (&quiet, "ru_en", "Родион"),
+            (&en, "en", "country"),
+            (&ru, "ru_en", "Родион"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let start = Instant::now();
+            let baseline = engine.transcribe(audio, lang).unwrap();
+            let cold_time = start.elapsed();
+            let start = Instant::now();
+            let actual = engine
+                .transcribe_cached_cancelable(audio, lang, &token)
+                .unwrap();
+            let cached_time = start.elapsed();
+            assert_eq!(actual, baseline, "cold/warm output mismatch");
+            assert!(actual.1.to_lowercase().contains(&expected.to_lowercase()));
+            let pid = engine
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("fallback masked worker failure")
+                .id();
+            if let Some(previous) = previous_pid {
+                assert_eq!(pid, previous, "worker was not reused");
+                cold.push(cold_time);
+                warm.push(cached_time);
+            }
+            previous_pid = Some(pid);
+            println!(
+                "worker case {i} ({lang}): cold={:.3}s, cached={:.3}s",
+                cold_time.as_secs_f64(),
+                cached_time.as_secs_f64()
+            );
+        }
+        let median = |times: &mut Vec<Duration>| {
+            times.sort_unstable();
+            (times[times.len() / 2 - 1] + times[times.len() / 2]).as_secs_f64() / 2.0
+        };
+        println!(
+            "warm median {:.3}s; cold median {:.3}s",
+            median(&mut warm),
+            median(&mut cold)
+        );
+        // Simulate abnormal worker termination, require successful cold fallback,
+        // then require a fresh warm process and the correct next phrase.
+        engine
+            .worker
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .crash_for_test();
+        let recovered = engine
+            .transcribe_cached_cancelable(&en, "en", &token)
+            .unwrap();
+        assert!(recovered.1.contains("country"));
+        assert!(engine.worker.lock().unwrap().is_none());
+        let next = engine
+            .transcribe_cached_cancelable(&ru, "ru", &token)
+            .unwrap();
+        assert!(next.1.contains("Родион"));
+        assert!(engine.worker.lock().unwrap().is_some());
+        // Force cancellation while the reused process is receiving/recognizing.
+        let long = en.repeat(8);
+        let cancel = CancellationToken::default();
+        let trigger = cancel.clone();
+        let timer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            trigger.cancel();
+        });
+        let start = Instant::now();
+        let error = engine
+            .transcribe_cached_cancelable(&long, "en", &cancel)
+            .unwrap_err();
+        timer.join().unwrap();
+        assert_eq!(error, "Recognition cancelled");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // Cancellation may happen during preprocessing before touching the
+        // worker; in all cases the next result must be the new phrase only.
+        let next = engine
+            .transcribe_cached_cancelable(&ru, "ru", &token)
+            .unwrap();
+        assert!(next.1.contains("Родион"));
+        assert!(engine.worker.lock().unwrap().is_some());
+        assert_eq!(
+            engine
+                .transcribe_cached_cancelable(&vec![0.0; 6400], "ru", &token)
+                .unwrap(),
+            ("ru".into(), "".into())
+        );
     }
     // Run explicitly against the pinned model files and public speech samples.
     #[test]

@@ -530,7 +530,7 @@ impl State {
                 w.transcribe_cancelable(&samples, lang, &cancel)
                     .map(|r| (r.language, r.text))
             } else {
-                engine.transcribe_cancelable(&samples, lang, &cancel)
+                engine.transcribe_cached_cancelable(&samples, lang, &cancel)
             };
             if !cancel.is_cancelled() {
                 let _ = tx.send(result);
