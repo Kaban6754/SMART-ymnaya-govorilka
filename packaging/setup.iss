@@ -6,7 +6,7 @@
 ;  - Full clean uninstaller (removes models, CUDA libs, config, logs, shortcuts)
 
 #define MyAppName "SMART ymnaya govorilka"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.4.8"
 #define MyAppPublisher "SMART ymnaya govorilka (based on Fobrog/VoiceType)"
 #define MyAppExeName "SMARTYmnayaGovorilka.exe"
 
