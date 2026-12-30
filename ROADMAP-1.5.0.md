@@ -1,0 +1,36 @@
+# SMART 1.5.0 — development brief
+
+**Source:** PHOENIX 1.4.9.0, release commit 02e4e133fa66b073ecce312a4e06840fe48e24eb. This development branch is separate. No released binary, legacy Python version, or existing settings are modified.
+
+## Design
+
+Original SMART desktop experience: a spacious dark settings dashboard with four views, mint status accent, compact floating dictation overlay, obvious microphone and recognition states. Inspired by the interaction patterns in [Hex](https://github.com/anomalyco/hex), not copied branding or assets. Hex is MIT-licensed; any reused code must retain attribution.
+
+- **General:** real microphone test, model/device/language, arbitrary hotkey and hold/toggle/double-tap.
+- **Output:** clipboard-preserving insertion, optional Enter/space, speech hints and app-specific text profiles.
+- **History:** optional local text history, search, retention, explicit clear, recent-phrase recovery.
+- **Labs:** opt-in allowlisted voice commands and experimental controls, never arbitrary shell execution.
+
+## First vertical slice
+
+1. Preserve verified PHOENIX recognition (including quiet speech) and native keyboard/Unicode insertion.
+2. New settings navigation and independent developer configuration directory.
+3. Deterministic hotkey state tests, with Escape cancellation and modifier conflict protection.
+4. Offline history, off by default; never persist audio. Local opt-in profile dictionary.
+5. Clean CI unit tests + explicit synthetic hotkey window/Unicode insertion + real RU/EN sample recognition. No publication.
+
+## Later milestones
+
+Benchmark persistent model worker and streaming with TinyASR/Whisper before adopting; compare cold/warm latency, cancellation, memory use, Russian/English quality and GPU/CPU fallback. Add real user-visible feedback for missing devices, no speech and failed insertion. A release must have its version-specific installer, clean install/upgrade/uninstall tests, verified digests and evidence of real functionality. No claim of stable before acceptance.
+
+**Privacy:** local settings and text history only when user opts in; no audio retention or network transcription; text history retention configurable, clear available. User is free to disable/remove history. No arbitrary computer commands.
+
+## Native interface previews (development build)
+
+![General](docs/1.5.0/general.png)
+![Output](docs/1.5.0/output.png)
+![History](docs/1.5.0/history.png)
+![Labs](docs/1.5.0/labs.png)
+
+These are actual hidden Win32 settings-window renders, not mockups. All four pages are validated by a native self-test. A preview is not a stable release.
+

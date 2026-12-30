@@ -1,11 +1,9 @@
-name: Windows Rust edition installer
+name: SMART 1.5.0 development validation
 on:
+  push:
+    branches:
+      - feature/1.5.0-hex-inspired
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: Publish PHOENIX release after all tests pass (explicit opt-in)
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -15,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal
-      - name: Build and test Windows client
+      - name: Build and unit-test the development client
         working-directory: native
         run: |
           rustup override set 1.100.1
@@ -27,106 +25,42 @@ jobs:
         env:
           SMART_TEST_OWNED_WINDOW: '1'
         run: cargo test --locked --bin smart-govorilka desktop::owned_window_test::unicode_insertion_and_hotkey_owned_window -- --ignored --nocapture
-      - name: Build pinned official TinyASR adapter
+      - name: Build official TinyASR adapter
         working-directory: native
         run: ./tools/build_tinyasr.ps1
-      - name: Install pinned Inno Setup compiler (CI runner only)
-        shell: pwsh
-        run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
-          $installDir = Join-Path $env:RUNNER_TEMP 'inno-6.7.3'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup
-          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') {throw 'Inno Setup SHA-256 mismatch'}
-          if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') {throw 'Inno Setup signature verification failed'}
-          $proc = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$installDir`"") -WindowStyle Hidden -Wait -PassThru
-          if ($proc.ExitCode -ne 0) {throw "Inno Setup installation failed: $($proc.ExitCode)"}
-          $iscc = Join-Path $installDir 'ISCC.exe'
-          if (!(Test-Path -LiteralPath $iscc)) {throw 'Inno Setup compiler not found'}
-          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Download and verify official default TinyASR model archives
+      - name: Download and verify official default TinyASR models
         working-directory: native
         run: ./tools/prepare_models.ps1
-      - name: Package native edition
-        working-directory: native
-        run: ./tools/package.ps1 -Version '1.4.9.0' -Iscc $env:ISCC_PATH
-      - name: Verify clean installation and uninstall on CI runner
+      - name: Verify public normal and quiet speech samples
         working-directory: native
         shell: pwsh
         run: |
-          $installDir = Join-Path $env:RUNNER_TEMP 'smart-rust-install'
-          $installer = Join-Path $PWD 'target\SMART-1.4.9.0-rust-setup-win-x64.exe'
-          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=`"$installDir`"") -WindowStyle Hidden -Wait -PassThru
-          if ($install.ExitCode) {throw "Installer failed: $($install.ExitCode)"}
-          & "$installDir\SMART-cli.exe" --help
-          if ($LASTEXITCODE) {throw 'Installed CLI failed'}
-          & "$installDir\tinyasr_runtime\smart_tinyasr.exe" --version
-          if ($LASTEXITCODE) {throw 'Installed TinyASR failed'}
-          if (!(Test-Path "$installDir\SMART.exe") -or !(Test-Path "$installDir\SMART.ico")) {throw 'GUI or icon missing'}
-          $manifest = @(Get-Content -LiteralPath "$installDir\licenses\TINYASR-MODEL-SHA256SUMS.txt")
-          if ($manifest.Count -ne 3) {throw 'Expected three bundled model hashes'}
-          $seen = @{}
-          foreach ($line in $manifest) {
-            if ($line -notmatch '^([a-f0-9]{64})  (en-ru-uk\.tzf|silero_vad\.onnx|tinylid\.bin)$') {throw 'Invalid model manifest'}
-            $expected = $Matches[1]; $model = $Matches[2]
-            if ($seen.ContainsKey($model)) {throw "Duplicate model in manifest: $model"}
-            $seen[$model] = $true
-            if ((Get-FileHash -LiteralPath "$installDir\models\$model" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {throw "Installed TinyASR model digest mismatch: $model"}
-          }
-          $env:SMART_CAPTURE_SETTINGS_BMP = Join-Path $PWD 'target\phoenix-settings-preview.bmp'
-          $guiSmoke = Start-Process -FilePath "$installDir\SMART.exe" -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-          if (!(Test-Path -LiteralPath $env:SMART_CAPTURE_SETTINGS_BMP)) {throw 'No actual settings render generated'}
-          Remove-Item Env:SMART_CAPTURE_SETTINGS_BMP
-          if ($guiSmoke.ExitCode -ne 0) {throw "Installed GUI self-test failed: $($guiSmoke.ExitCode)"}
-          # Verify actual installed model and audio path, including quiet (-40 dB) speech.
-          $en = Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
-          $ru = Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
+          $en=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
+          $ru=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
           Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav' -OutFile $en
           Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/spaces/k2-fsa/automatic-speech-recognition/resolve/main/test_wavs/russian/test.wav' -OutFile $ru
           if ((Get-FileHash $en -Algorithm SHA256).Hash.ToLowerInvariant() -ne '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') {throw 'English fixture hash mismatch'}
           if ((Get-FileHash $ru -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd6e768803b3bc3afcb08326677f3bb872c9beeed29af40d3579bcc14e74484f8') {throw 'Russian fixture hash mismatch'}
-          $env:SMART_TEST_ASSETS = $installDir
-          $env:SMART_TEST_EN_WAV = $en
-          $env:SMART_TEST_RU_WAV = $ru
+          $env:SMART_TEST_ASSETS=$PWD.Path
+          $env:SMART_TEST_EN_WAV=$en
+          $env:SMART_TEST_RU_WAV=$ru
           cargo test --locked --lib tests::public_speech_samples -- --ignored --nocapture
-          if ($LASTEXITCODE) {throw 'Installed model normal/quiet speech integration failed'}
-          $sentinel = Join-Path $installDir 'configuration-preserve-test.ini'
-          'test settings' | Set-Content -LiteralPath $sentinel
-          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' | Select-Object -First 1
-          if (!$uninstaller) {throw 'Uninstaller missing'}
-          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -Wait -PassThru
-          if ($uninstall.ExitCode) {throw "Uninstaller failed: $($uninstall.ExitCode)"}
-          if (!(Test-Path -LiteralPath $sentinel)) {throw 'Uninstall deleted user-created settings'}
-          foreach ($model in 'en-ru-uk.tzf','silero_vad.onnx','tinylid.bin') {
-            if (!(Test-Path -LiteralPath "$installDir\models\$model" -PathType Leaf)) {throw "Uninstall deleted model $model"}
-          }
-          if (Test-Path "$installDir\SMART.exe") {throw 'Uninstall left the installed GUI binary'}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SMART-1.4.9.0-rust-win-x64
-          path: |
-            native/target/SMART-1.4.9.0-rust-win-x64.zip
-            native/target/SMART-1.4.9.0-rust-setup-win-x64.exe
-            native/target/SMART-1.4.9.0-rust-SHA256SUMS.txt
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PHOENIX-settings-render
-          path: native/target/phoenix-settings-preview.bmp
-          if-no-files-found: error
-  publish-release:
-    runs-on: windows-latest
-    needs: native
-    if: ${{ inputs.publish_release == true }}
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: SMART-1.4.9.0-rust-win-x64
-          path: release-assets
-      - name: Verify and publish explicit release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if ($LASTEXITCODE) {throw 'Speech validation failed'}
+      - name: Hidden native UI initialization and render
+        working-directory: native
         shell: pwsh
-        run: ./native/tools/publish_phoenix.ps1 -Root (Join-Path $PWD 'release-assets')
+        run: |
+          $env:SMART_NATIVE_HOME=$PWD.Path
+          foreach ($page in 0..3) {
+            $env:SMART_CAPTURE_SETTINGS_PAGE="$page"
+            $env:SMART_CAPTURE_SETTINGS_BMP=Join-Path $PWD "target\smart-1.5.0-dev-settings-$page.bmp"
+            $proc=Start-Process -FilePath (Join-Path $PWD 'target\release\smart-govorilka.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+            if ($proc.ExitCode -ne 0) {throw "Development UI test failed on page ${page}: $($proc.ExitCode)"}
+            if (!(Test-Path -LiteralPath $env:SMART_CAPTURE_SETTINGS_BMP)) {throw "Missing UI rendering for page $page"}
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMART-1.5.0-dev-ui
+          path: native/target/smart-1.5.0-dev-settings-*.bmp
+          if-no-files-found: error
+# No publish job, no installer, no modification of the released Phoenix.

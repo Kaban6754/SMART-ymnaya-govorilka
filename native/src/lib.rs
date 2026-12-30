@@ -5,7 +5,10 @@ use std::{
     io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -14,6 +17,26 @@ const MAX_SAMPLES: usize = 16_000 * 600;
 const MIN_SPEECH_SAMPLES: usize = 3_200;
 const MODEL_FILES: [&str; 3] = ["en-ru-uk.tzf", "silero_vad.onnx", "tinylid.bin"];
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
+
+/// Cancellation owns no process globally. Each worker tests its own flag and
+/// kills/waits only the child it spawned. Clones refer to the same attempt.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+impl CancellationToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.is_cancelled() {
+            Err("Recognition cancelled".into())
+        } else {
+            Ok(())
+        }
+    }
+}
 
 /// Prepare captured speech without changing the system microphone gain.
 /// Silence is tested on short AC-energy windows, not the whole recording: a
@@ -204,6 +227,16 @@ impl Engine {
     }
 
     pub fn transcribe(&self, samples: &[f32], language: &str) -> Result<(String, String), String> {
+        self.transcribe_cancelable(samples, language, &CancellationToken::default())
+    }
+
+    pub fn transcribe_cancelable(
+        &self,
+        samples: &[f32],
+        language: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(String, String), String> {
+        cancel.check()?;
         if !matches!(language, "ru" | "en" | "uk" | "auto" | "auto_all" | "ru_en") {
             return Err("Unsupported language".into());
         }
@@ -223,6 +256,7 @@ impl Engine {
                 String::new(),
             ));
         };
+        cancel.check()?;
         let missing = self.missing_assets();
         if !missing.is_empty() {
             return Err(format!(
@@ -243,6 +277,7 @@ impl Engine {
             fs::File::create(&audio_path).map_err(|e| e.to_string())?,
         );
         for values in samples.chunks(16_384) {
+            cancel.check()?;
             let bytes: Vec<u8> = values
                 .iter()
                 .flat_map(|x| x.clamp(-1., 1.).to_le_bytes())
@@ -270,7 +305,8 @@ impl Engine {
                 fs::File::create(&err_path).map_err(|e| e.to_string())?,
             ));
         let timeout = Duration::from_secs(30 + samples.len() as u64 / 16000 * 2);
-        let status = run_with_timeout(cmd, timeout)?;
+        let status = run_with_timeout_cancelable(cmd, timeout, cancel)?;
+        cancel.check()?;
         if !status.success() {
             return Err(format!(
                 "TinyASR ({}): {}",
@@ -308,16 +344,27 @@ fn parse_response(bytes: &[u8], requested: &str) -> Result<(String, String), Str
     Ok((lang.into(), text.trim().into()))
 }
 
-fn run_with_timeout(
+#[cfg(test)]
+fn run_with_timeout(cmd: Command, timeout: Duration) -> Result<std::process::ExitStatus, String> {
+    run_with_timeout_cancelable(cmd, timeout, &CancellationToken::default())
+}
+fn run_with_timeout_cancelable(
     mut cmd: Command,
     timeout: Duration,
+    cancel: &CancellationToken,
 ) -> Result<std::process::ExitStatus, String> {
+    cancel.check()?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("TinyASR runtime unavailable: {e}"))?;
     drop(cmd); // Release parent output handles before removing the temporary directory.
     let start = Instant::now();
     loop {
+        if cancel.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Recognition cancelled".into());
+        }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(20)),
@@ -515,6 +562,35 @@ mod tests {
             .unwrap_err()
             .contains("timed out"));
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    #[test]
+    fn precancel_stops_before_spawn() {
+        let c = CancellationToken::default();
+        c.cancel();
+        let cmd = Command::new("this-executable-does-not-exist-smart-test");
+        assert_eq!(
+            run_with_timeout_cancelable(cmd, Duration::from_secs(3), &c).unwrap_err(),
+            "Recognition cancelled"
+        );
+    }
+    #[test]
+    fn cancellation_terminates_only_spawned_child() {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", "tests::timeout_child_fixture"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let c = CancellationToken::default();
+        let other = c.clone();
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            other.cancel();
+        });
+        let start = Instant::now();
+        let err = run_with_timeout_cancelable(cmd, Duration::from_secs(30), &c).unwrap_err();
+        trigger.join().unwrap();
+        assert_eq!(err, "Recognition cancelled");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(!CancellationToken::default().is_cancelled()); // separate next job
     }
     #[test]
     fn wav_extensible_pcm() {

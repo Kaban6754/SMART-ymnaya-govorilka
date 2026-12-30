@@ -1,5 +1,8 @@
 //! Optional, separately installed Whisper.cpp local backend. Not CUDA.
-use super::{prepare_speech, read_response, run_with_timeout, TempDir, MAX_SAMPLES};
+use super::{
+    prepare_speech, read_response, run_with_timeout_cancelable, CancellationToken, TempDir,
+    MAX_SAMPLES,
+};
 use std::{
     fs,
     io::{BufWriter, Write},
@@ -100,6 +103,15 @@ impl WhisperEngine {
     }
 
     pub fn transcribe(&self, samples: &[f32], language: &str) -> Result<WhisperResult, String> {
+        self.transcribe_cancelable(samples, language, &CancellationToken::default())
+    }
+    pub fn transcribe_cancelable(
+        &self,
+        samples: &[f32],
+        language: &str,
+        cancel: &CancellationToken,
+    ) -> Result<WhisperResult, String> {
+        cancel.check()?;
         if samples.is_empty() || samples.iter().any(|v| !v.is_finite()) {
             return Err("Empty/invalid audio".into());
         }
@@ -121,6 +133,7 @@ impl WhisperEngine {
                 backend: "none",
             });
         };
+        cancel.check()?;
         let missing = self.missing_assets();
         if !missing.is_empty() {
             return Err(format!(
@@ -137,18 +150,27 @@ impl WhisperEngine {
         write_wav(&audio_path, &samples)?;
         let mode = if fixed(language) { language } else { "auto" };
         let mut result = match self.device {
-            WhisperDevice::Cpu => self.infer(&guard, mode, false, samples.len()),
+            WhisperDevice::Cpu => self.infer(&guard, mode, false, samples.len(), cancel),
             WhisperDevice::Auto | WhisperDevice::Vulkan => {
-                match self.infer(&guard, mode, true, samples.len()) {
+                match self.infer(&guard, mode, true, samples.len(), cancel) {
                     Ok(r) => Ok(r),
-                    Err(gpu) => self
-                        .infer(&guard, mode, false, samples.len())
-                        .map_err(|cpu| format!("Vulkan: {gpu}; CPU: {cpu}")),
+                    Err(gpu) => {
+                        cancel.check()?;
+                        self.infer(&guard, mode, false, samples.len(), cancel)
+                            .map_err(|cpu| format!("Vulkan: {gpu}; CPU: {cpu}"))
+                    }
                 }
             }
         }?;
+        cancel.check()?;
         if language == "ru_en" && !matches!(result.language.as_str(), "ru" | "en") {
-            result = self.infer(&guard, "ru", result.backend == "Vulkan", samples.len())?;
+            result = self.infer(
+                &guard,
+                "ru",
+                result.backend == "Vulkan",
+                samples.len(),
+                cancel,
+            )?;
         }
         Ok(result)
     }
@@ -159,7 +181,9 @@ impl WhisperEngine {
         mode: &str,
         gpu: bool,
         n: usize,
+        cancel: &CancellationToken,
     ) -> Result<WhisperResult, String> {
+        cancel.check()?;
         let cli = self.runtime.join("whisper-cli.exe");
         let out = guard.0.join("stdout.txt");
         let err = guard.0.join("stderr.txt");
@@ -195,7 +219,12 @@ impl WhisperEngine {
         } else {
             command.arg("-ng");
         }
-        let status = run_with_timeout(command, Duration::from_secs(60 + n as u64 / 16000 * 4))?;
+        let status = run_with_timeout_cancelable(
+            command,
+            Duration::from_secs(60 + n as u64 / 16000 * 4),
+            cancel,
+        )?;
+        cancel.check()?;
         let log = read_response(&err)?;
         let log = String::from_utf8_lossy(&log);
         if !status.success() {
