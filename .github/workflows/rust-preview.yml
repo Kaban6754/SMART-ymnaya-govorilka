@@ -1,0 +1,29 @@
+name: Windows Rust preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build and test Windows client
+        working-directory: native
+        run: |
+          rustup override set 1.100.1
+          cargo test --locked
+          cargo build --locked --release
+      - name: Build pinned official TinyASR adapter
+        working-directory: native
+        run: ./tools/build_tinyasr.ps1
+      - name: Package native preview
+        working-directory: native
+        run: ./tools/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMART-1.5.0-rust-preview-win-x64
+          path: native/target/SMART-1.5.0-rust-preview-win-x64.zip
+          if-no-files-found: error
