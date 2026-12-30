@@ -1,0 +1,42 @@
+name: SMART dark installer final acceptance
+on:
+  push:
+    branches:
+      - qa/dark-installer-1.5.0.1-retest
+permissions:
+  contents: read
+  actions: read
+jobs:
+  acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            mode: clean
+            lang: russian
+          - os: windows-2022
+            mode: upgrade
+            lang: english
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SMART-dark-installer-build
+          path: output
+          run-id: 52738407972
+          github-token: ${{ github.token }}
+      - name: Capture actual dark wizard in native Windows
+        shell: pwsh
+        run: ./native/tools/preview_dark_installer.ps1 -Setup "$PWD\output\SMART-1.5.0.1-rust-setup-win-x64.exe" -Language '${{ matrix.lang }}' -Output "$PWD\screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SMART-dark-installer-preview-${{ matrix.lang }}
+          path: screens/*.png
+          if-no-files-found: error
+      - name: Verify install, upgrade, byte-identical app and uninstall
+        shell: pwsh
+        run: ./native/tools/verify_dark_installer.ps1 -PackageRoot './output' -Mode '${{ matrix.mode }}' -Language '${{ matrix.lang }}'

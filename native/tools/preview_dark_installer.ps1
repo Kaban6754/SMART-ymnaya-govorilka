@@ -27,7 +27,8 @@ public static class SetupPreview {
     public static string Class(IntPtr hwnd){var s=new StringBuilder(128);GetClassName(hwnd,s,s.Capacity);return s.ToString();}
     public static IntPtr FindWizard() {
         IntPtr found=FindWindow("TWizardForm",null);
-        if(found!=IntPtr.Zero && IsWindowVisible(found)) return found;
+        if(found!=IntPtr.Zero && IsWindowVisible(found) && Text(found).IndexOf("SMART",StringComparison.OrdinalIgnoreCase)>=0) return found;
+        found=IntPtr.Zero;
         EnumWindows((h,p)=>{var text=Text(h);var cls=Class(h);if(IsWindowVisible(h)&&text.IndexOf("SMART",StringComparison.OrdinalIgnoreCase)>=0&&cls.IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0){found=h;return false;}return true;},IntPtr.Zero);
         return found;
     }
@@ -51,12 +52,15 @@ $p=Start-Process -FilePath $Setup -ArgumentList "/LANG=$Language /DIR=`"$preview
 $hwnd=[IntPtr]::Zero
 [uint32]$windowPid=0
 function Capture([IntPtr]$h,[string]$file) {
+    # Wait until Inno's final placement/title/paint is complete before reading its rectangle.
+    [SetupPreview]::SetForegroundWindow($h)|Out-Null
+    Start-Sleep -Milliseconds 1400
     $rect=New-Object SetupPreview+RECT
     if(![SetupPreview]::GetWindowRect($h,[ref]$rect)){throw 'Installer rectangle unavailable'}
+    Start-Sleep -Milliseconds 400
+    if(![SetupPreview]::GetWindowRect($h,[ref]$rect)){throw 'Installer rectangle not stable'}
     $width=$rect.Right-$rect.Left; $height=$rect.Bottom-$rect.Top
     if($width -lt 400 -or $height -lt 250){throw "Unexpected installer dimensions: ${width}x${height}"}
-    [SetupPreview]::SetForegroundWindow($h)|Out-Null
-    Start-Sleep -Milliseconds 800
     $bmp=[System.Drawing.Bitmap]::new($width,$height)
     $g=[System.Drawing.Graphics]::FromImage($bmp)
     try{
@@ -79,7 +83,7 @@ function Capture([IntPtr]$h,[string]$file) {
     }finally{$g.Dispose();$bmp.Dispose()}
 }
 try {
-    for($i=0;$i -lt 100;$i++){
+    for($i=0;$i -lt 150;$i++){
         $hwnd=[SetupPreview]::FindWizard()
         if($hwnd -ne [IntPtr]::Zero){break}
         if($p.HasExited){throw "Installer exited early: $($p.ExitCode)"}
