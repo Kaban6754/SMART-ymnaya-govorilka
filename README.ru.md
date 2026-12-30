@@ -1,19 +1,22 @@
 <div align="center">
 
-# SMART ymnaya govorilka
+# 🎙️ SMART ymnaya govorilka
 
 [English](README.md) · **Русский**
+
+### Fast, offline voice typing into Windows input fields
+### Быстрый офлайн-голосовой ввод в Windows
 
 **Говори, а не печатай.**
 
 Локальный голосовой ввод для Windows — нажал клавишу, сказал, отпустил.
 Текст появляется в твоём активном приложении.
 
-![SMART — компактная панель прежней Python-версии](preview.png)
-
-*Интерфейс предыдущей Python-версии для сравнения.*
-
-**WINDOWS 10/11** · **RU / EN / UK** · **RUST** · **TINYASR / WHISPER VULKAN**
+[![Windows](https://img.shields.io/badge/WINDOWS-10%20%2F%2011%20X64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[![Rust Release](https://img.shields.io/badge/RUST-1.4.8.9-6366F1?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[![Downloads](https://img.shields.io/github/downloads/Kaban6754/SMART-ymnaya-govorilka/total?style=for-the-badge&color=10B981)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases)
+[![GPU](https://img.shields.io/badge/ENGINE-TINYASR%20CPU%20%7C%20WHISPER%20VULKAN-F59E0B?style=for-the-badge)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/tree/main/native)
+[![Privacy](https://img.shields.io/badge/PRIVACY-LOCAL%20RECOGNITION-22C55E?style=for-the-badge)](#приватность)
 
 ### [⬇ Скачать SMART 1.4.8.9 Rust для Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-setup-win-x64.exe)
 
@@ -22,6 +25,10 @@
 **Предыдущая Python-версия:** [установщик v1.4.8](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe) (91,1 МБ) сохранён отдельно.
 
 [Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Участники](#участники)
+
+![SMART — компактная панель прежней Python-версии](preview.png)
+
+*Интерфейс предыдущей Python-версии для сравнения.*
 
 </div>
 

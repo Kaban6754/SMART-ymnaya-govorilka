@@ -1,19 +1,22 @@
 <div align="center">
 
-# SMART ymnaya govorilka
+# 🎙️ SMART ymnaya govorilka
 
 **English** · [Русский](README.ru.md)
+
+### Fast, offline voice typing into Windows input fields
+### Быстрый офлайн-голосовой ввод в Windows
 
 **Speak, don't type.**
 
 Local voice typing for Windows: hold a key, speak, release.  
 Your text appears in the active application.
 
-![Legacy SMART compact dictation overlay](preview.png)
-
-*Previous Python interface shown for reference.*
-
-**WINDOWS 10/11** · **RU / EN / UK** · **RUST** · **TINYASR / WHISPER VULKAN**
+[![Windows](https://img.shields.io/badge/WINDOWS-10%20%2F%2011%20X64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[![Rust Release](https://img.shields.io/badge/RUST-1.4.8.9-6366F1?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/rust-1.4.8.9)
+[![Downloads](https://img.shields.io/github/downloads/Kaban6754/SMART-ymnaya-govorilka/total?style=for-the-badge&color=10B981)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases)
+[![GPU](https://img.shields.io/badge/ENGINE-TINYASR%20CPU%20%7C%20WHISPER%20VULKAN-F59E0B?style=for-the-badge)](https://github.com/Kaban6754/SMART-ymnaya-govorilka/tree/main/native)
+[![Privacy](https://img.shields.io/badge/PRIVACY-LOCAL%20RECOGNITION-22C55E?style=for-the-badge)](#privacy)
 
 ### [⬇ Download SMART 1.4.8.9 Rust for Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.4.8.9/SMART-1.4.8.9-rust-setup-win-x64.exe)
 
@@ -22,6 +25,10 @@ Your text appears in the active application.
 **Legacy Python edition:** [v1.4.8 installer](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe) (91.1 MB) retained separately.
 
 [Features](#features) · [Quick start](#quick-start) · [Settings](#settings) · [Credits](#credits) · [Website](https://kaban6754.github.io/SMART-ymnaya-govorilka/en.html)
+
+![Legacy SMART compact dictation overlay](preview.png)
+
+*Previous Python interface shown for reference.*
 
 </div>
 
