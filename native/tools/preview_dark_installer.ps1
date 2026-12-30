@@ -20,6 +20,7 @@ public static class SetupPreview {
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hwnd,EnumProc proc,IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] static extern IntPtr SendText(IntPtr hwnd,uint msg,IntPtr w,StringBuilder l);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
     delegate bool EnumProc(IntPtr hwnd,IntPtr lParam);
     public static string Text(IntPtr hwnd) {var s=new StringBuilder(512);GetWindowText(hwnd,s,s.Capacity);return s.ToString();}
@@ -37,7 +38,7 @@ public static class SetupPreview {
     }
     public static IntPtr Button(IntPtr root,string word) {
         IntPtr found=IntPtr.Zero;
-        EnumChildWindows(root,(h,p)=>{var s=new StringBuilder(128);GetClassName(h,s,s.Capacity);var n=Text(h).Replace("&","");
+        EnumChildWindows(root,(h,p)=>{var s=new StringBuilder(128);GetClassName(h,s,s.Capacity);var txt=new StringBuilder(512);SendText(h,0x000D,(IntPtr)txt.Capacity,txt);var n=txt.ToString().Replace("&","");
             if(IsWindowVisible(h)&&s.ToString().Contains("Button")&&n.Contains(word)){found=h;return false;} return true;},IntPtr.Zero);
         return found;
     }
@@ -85,8 +86,13 @@ try {
         Start-Sleep -Milliseconds 200
     }
     if($hwnd -eq [IntPtr]::Zero){Write-Host ([SetupPreview]::DescribeInstallerWindows()); if(Test-Path $previewLog){Get-Content $previewLog -Tail 30}; throw 'Installer wizard not found'}
-    if([SetupPreview]::Text($hwnd) -notmatch 'SMART'){throw 'Not SMART installer window'}
     [SetupPreview]::GetWindowThreadProcessId($hwnd,[ref]$windowPid)|Out-Null
+    $owner=Get-Process -Id $windowPid -ErrorAction Stop
+    $prefix=[IO.Path]::GetFileNameWithoutExtension($Setup)
+    Write-Host "Wizard class=$([SetupPreview]::Class($hwnd)); title=$([SetupPreview]::Text($hwnd)); process=$($owner.ProcessName)"
+    if($windowPid -ne $p.Id -and !$owner.ProcessName.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){
+        $windowPid=0; throw 'Wizard does not belong to the test setup'
+    }
     Capture $hwnd (Join-Path $Output "$Language-welcome.png")
     $next=if($Language -eq 'russian'){'Далее'}else{'Next'}
     $button=[SetupPreview]::Button($hwnd,$next)
