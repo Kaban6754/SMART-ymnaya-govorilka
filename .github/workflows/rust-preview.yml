@@ -60,6 +60,35 @@ jobs:
             if ($proc.ExitCode -ne 0) {throw "Development UI test failed on page ${page}: $($proc.ExitCode)"}
             if (!(Test-Path -LiteralPath $env:SMART_CAPTURE_SETTINGS_BMP)) {throw "Missing UI rendering for page $page"}
           }
+      - name: Package and test isolated portable development build
+        working-directory: native
+        shell: pwsh
+        run: |
+          ./tools/package.ps1 -Version 1.5.0.0 -Development -PortableOnly
+          $zip = Join-Path $PWD 'target\SMART-1.5.0.0-dev-win-x64.zip'
+          $stage = Join-Path $env:RUNNER_TEMP "smart-150-dev-$([Guid]::NewGuid().ToString('N'))"
+          Expand-Archive -LiteralPath $zip -DestinationPath $stage
+          $check = Join-Path $PWD 'target\SMART-1.5.0.0-dev-SHA256SUMS.txt'
+          if ((Get-Content -LiteralPath $check).Split(' ')[0] -ne (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()) {throw 'ZIP checksum mismatch'}
+          Remove-Item Env:SMART_NATIVE_HOME -ErrorAction SilentlyContinue
+          Remove-Item Env:SMART_CAPTURE_SETTINGS_PAGE -ErrorAction SilentlyContinue
+          Remove-Item Env:SMART_CAPTURE_SETTINGS_BMP -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath (Join-Path $stage 'SMART.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {throw 'Extracted GUI self-test failed'}
+          $ru=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
+          $en=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
+          $ruText = & (Join-Path $stage 'SMART-cli.exe') --transcribe $ru ru
+          if ($LASTEXITCODE -ne 0 -or ($ruText -join ' ') -notmatch 'Родион') {throw 'Extracted Russian recognition failed'}
+          $enText = & (Join-Path $stage 'SMART-cli.exe') --transcribe $en en
+          if ($LASTEXITCODE -ne 0 -or ($enText -join ' ') -notmatch 'country') {throw 'Extracted English recognition failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMART-1.5.0-dev-portable-win-x64
+          path: |
+            native/target/SMART-1.5.0.0-dev-win-x64.zip
+            native/target/SMART-1.5.0.0-dev-SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: SMART-1.5.0-dev-ui

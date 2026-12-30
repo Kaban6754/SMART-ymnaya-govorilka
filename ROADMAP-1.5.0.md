@@ -23,7 +23,7 @@ Original SMART desktop experience: a spacious dark settings dashboard with four 
 
 - A private, framed stdin/stdout process keeps verified TinyASR models and language detection in memory between phrases. Every phrase has a fresh decoder, not a shared transcription context. No network listener and no intermediate audio/text files in the warm path.
 - Desktop dictation uses this path and falls back to the existing one-shot recognizer on a failed worker; Escape cancellation kills only the owned worker and never falls back or inserts stale text.
-- Benchmark on an independent Linux CPU with the same pinned public Russian/English WAV fixtures: median after first phrase **0.361 s** versus **0.779 s** per cold request (4 paired samples; about 54% lower latency, 2.16x faster). Transcriptions matched exactly, including Russian speech attenuated by 40 dB. First request remains cold. Windows CI validates this path separately; these are not results for an RX 7700 XT or a real microphone.
+- Benchmark on an independent Linux CPU with the same pinned public Russian/English WAV fixtures: median after first phrase **0.361 s** versus **0.779 s** per cold request (4 paired samples; about 54% lower latency, 2.16x faster). Transcriptions matched exactly, including Russian speech attenuated by 40 dB. First request remains cold. On Windows CI the 4 warm pairs measured **0.347 s** vs **0.604 s** cold (43% lower latency); crash fallback, cancellation and repeated RU/EN output passed. Twelve alternating Linux worker requests stayed within 81-88 MiB RSS after loading both models. These are CPU runner results, not an RX 7700 XT or a real microphone test.
 
 ## Later milestones
 
