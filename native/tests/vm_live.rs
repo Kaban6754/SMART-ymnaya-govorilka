@@ -80,6 +80,10 @@ fn live_gui_roundtrip() {
     let diag=settings.join("last-dictation.txt");
     unsafe {
         let (mic,play)=devices();
+        let fmt=WAVEFORMATEX {wFormatTag:1,nChannels:2,nSamplesPerSec:48000,nAvgBytesPerSec:192000,nBlockAlign:4,wBitsPerSample:16,cbSize:0};
+        let mut oh=0; let oc=waveOutOpen(&mut oh,play,&fmt,0,0,0);
+        eprintln!("standalone output open: {oc}");
+        if oc==0 {waveOutClose(oh);}
         for device in [mic, u32::MAX] {
             eprintln!("format probe device {device}: {:?}",microphone::probe_formats(device));
             match microphone::Recorder::start(device) {

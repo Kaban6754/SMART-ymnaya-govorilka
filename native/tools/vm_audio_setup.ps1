@@ -52,3 +52,26 @@ foreach ($svc in @('AudioEndpointBuilder','Audiosrv')) {
 Start-Sleep -Seconds 5
 Get-PnpDevice -Class Media,AudioEndpoint | Select-Object Status,Class,FriendlyName,Problem | Format-Table -AutoSize
 if (!(Get-PnpDevice -Class AudioEndpoint -PresentOnly | Where-Object {$_.Status -eq 'OK' -and $_.FriendlyName -match 'CABLE Output'})) {throw 'No working capture endpoint: driver may require restart or unsupported in this VM.'}
+# The disposable machine has no physical microphone or personal data; only the test cable.
+# Inspect OS policy, and honor any managed denial (do not change group policies).
+$policy='HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+$mp=Get-ItemProperty $policy -ErrorAction SilentlyContinue
+$mp | Select-Object LetAppsAccessMicrophone,LetDesktopAppsAccessMicrophone,LetDesktopAppsAccessMicrophone_ForceDenyTheseApps,LetDesktopAppsAccessMicrophone_RequireSignedApps | Format-List
+if ($mp.LetAppsAccessMicrophone -eq 2 -or $mp.LetDesktopAppsAccessMicrophone -eq 2) {throw 'Managed microphone deny policy; cannot use virtual microphone on this host'}
+# Enable normal microphone privacy consent in the ephemeral test account ONLY if disabled.
+foreach($path in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone','HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged','HKLM:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone')) {
+  $consent=(Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue).Value
+  Write-Host "Virtual mic consent $path = $consent"
+  if($consent -eq 'Deny' -and $path.StartsWith('HKCU:')) {
+    Set-ItemProperty -LiteralPath $path -Name 'Value' -Value 'Allow'
+    Write-Host 'Granted local virtual microphone consent in this disposable user account.'
+  }
+}
+# Driver setup docs recommend restart; try normal audio service reinitialization
+# rather than rebooting the ephemeral runner or changing any security settings.
+Get-Service Audiosrv,AudioEndpointBuilder | Select-Object Name,Status,StartType
+Stop-Service Audiosrv -Force
+Restart-Service AudioEndpointBuilder -Force
+Start-Service Audiosrv
+Start-Sleep -Seconds 4
+Get-Service Audiosrv,AudioEndpointBuilder | Select-Object Name,Status,StartType
