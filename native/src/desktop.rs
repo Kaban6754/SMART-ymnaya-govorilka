@@ -1,6 +1,12 @@
 use crate::config::Settings;
 use smart_govorilka::whisper::{WhisperDevice, WhisperEngine};
-use smart_govorilka::Engine;
+use smart_govorilka::{CancellationToken, Engine};
+#[path = "hotkey.rs"]
+mod hotkey;
+use hotkey::{
+    Action as HotkeyAction, Activity as HotkeyActivity, HotkeyState, Input as HotkeyInput,
+    Mode as HotkeyMode,
+};
 #[path = "desktop_ui.rs"]
 mod gui;
 use std::{
@@ -29,16 +35,84 @@ fn current_modifiers() -> u8 {
             ) << 3)
     }
 }
-fn custom_down(settings: &Settings) -> bool {
-    unsafe {
-        if settings.hotkey < HOTKEYS.len() {
-            GetAsyncKeyState(HOTKEYS[settings.hotkey] as i32) < 0
-        } else {
-            crate::config::valid_custom_key(settings.custom_key)
-                && GetAsyncKeyState(settings.custom_key as i32) < 0
-                && current_modifiers() == settings.custom_mods
-        }
+fn primary_vk(settings: &Settings) -> Option<u16> {
+    if settings.hotkey < HOTKEYS.len() {
+        Some(HOTKEYS[settings.hotkey])
+    } else if crate::config::valid_custom_key(settings.custom_key) {
+        Some(settings.custom_key)
+    } else {
+        None
     }
+}
+fn key_down(k: u16) -> bool {
+    unsafe { GetAsyncKeyState(k as i32) < 0 }
+}
+fn raw_hotkey(settings: &Settings) -> bool {
+    primary_vk(settings).is_some_and(key_down)
+}
+fn hotkey_mode(settings: &Settings) -> HotkeyMode {
+    if settings.double_tap {
+        HotkeyMode::DoubleTap
+    } else if settings.toggle {
+        HotkeyMode::Toggle
+    } else {
+        HotkeyMode::Hold
+    }
+}
+struct BindingSample {
+    raw: bool,
+    chord: bool,
+    conflict: bool,
+    unrelated: bool,
+    guard: bool,
+}
+fn sample_binding(settings: &Settings) -> BindingSample {
+    let primary = primary_vk(settings).unwrap_or(0);
+    let raw = primary != 0 && key_down(primary);
+    let modifiers = current_modifiers();
+    let wanted = match settings.hotkey {
+        0 => 1,
+        1 => 2,
+        2..=4 => 0,
+        _ => settings.custom_mods,
+    };
+    // Windows synthesizes Left Ctrl with Right Alt for AltGr. It must not be
+    // treated as a Right Alt or Ctrl+Alt gesture. Physical Left Alt+Ctrl remains usable.
+    let altgr = key_down(VK_RMENU) && key_down(VK_CONTROL);
+    let modifier_alias = matches!(primary, VK_RCONTROL) && key_down(VK_LCONTROL)
+        || matches!(primary, VK_RMENU) && key_down(VK_LMENU);
+    let unrelated = (raw || hotkey_mode(settings) != HotkeyMode::Hold)
+        && (1u16..=0xfe).any(|k| {
+            k != primary
+                && !matches!(
+                    k,
+                    VK_CONTROL
+                        | VK_LCONTROL
+                        | VK_RCONTROL
+                        | VK_SHIFT
+                        | VK_LSHIFT
+                        | VK_RSHIFT
+                        | VK_MENU
+                        | VK_LMENU
+                        | VK_RMENU
+                        | VK_LWIN
+                        | VK_RWIN
+                )
+                && key_down(k)
+        });
+    let (chord, conflict) =
+        hotkey::chord_match(raw, modifiers, wanted, altgr || modifier_alias, unrelated);
+    BindingSample {
+        raw,
+        chord,
+        conflict,
+        unrelated,
+        guard: settings.hotkey < 2,
+    }
+}
+#[cfg(test)]
+fn custom_down(settings: &Settings) -> bool {
+    sample_binding(settings).chord
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -63,7 +137,13 @@ fn focused_child(target: HWND) -> HWND {
         }
     }
 }
-fn insert(target: HWND, focus: HWND, text: &str, trailing_space: bool, auto_enter: bool) -> Result<(), String> {
+fn insert(
+    target: HWND,
+    focus: HWND,
+    text: &str,
+    trailing_space: bool,
+    auto_enter: bool,
+) -> Result<(), String> {
     unsafe {
         if target == 0
             || GetForegroundWindow() != target
@@ -82,7 +162,9 @@ fn insert(target: HWND, focus: HWND, text: &str, trailing_space: bool, auto_ente
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        if trailing_space && !clean.ends_with(' ') { clean.push(' '); }
+        if trailing_space && !clean.ends_with(' ') {
+            clean.push(' ');
+        }
         for unit in clean.encode_utf16() {
             for flag in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
                 inputs.push(INPUT {
@@ -106,9 +188,15 @@ fn insert(target: HWND, focus: HWND, text: &str, trailing_space: bool, auto_ente
             for flag in [0, KEYEVENTF_KEYUP] {
                 inputs.push(INPUT {
                     r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 { ki: KEYBDINPUT {
-                        wVk: VK_RETURN, wScan: 0, dwFlags: flag, time: 0, dwExtraInfo: 0,
-                    }},
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_RETURN,
+                            wScan: 0,
+                            dwFlags: flag,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
                 });
             }
         }
@@ -128,8 +216,12 @@ fn play_cue(kind: usize) {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     static CUES: OnceLock<[Vec<u8>; 4]> = OnceLock::new();
     let cues = CUES.get_or_init(|| {
-        let frequencies = [[520.0, 740.0], [660.0, 480.0],
-                           [587.0, 880.0], [320.0, 240.0]];
+        let frequencies = [
+            [520.0, 740.0],
+            [660.0, 480.0],
+            [587.0, 880.0],
+            [320.0, 240.0],
+        ];
         frequencies.map(|notes| {
             let rate = 22050u32;
             let n = 1323usize; // 60ms per tone
@@ -148,7 +240,7 @@ fn play_cue(kind: usize) {
             wav.extend_from_slice(&bytes.to_le_bytes());
             for f in notes {
                 for i in 0..n {
-                    let env = (i.min(n-1-i) as f64 / 220.0).min(1.0);
+                    let env = (i.min(n - 1 - i) as f64 / 220.0).min(1.0);
                     let x = (2.0 * std::f64::consts::PI * f * i as f64 / rate as f64).sin();
                     wav.extend_from_slice(&((x * env * 0.12 * 32767.0) as i16).to_le_bytes());
                 }
@@ -157,7 +249,13 @@ fn play_cue(kind: usize) {
         })
     });
     if let Some(cue) = cues.get(kind) {
-        unsafe { PlaySoundW(cue.as_ptr().cast(), 0, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); }
+        unsafe {
+            PlaySoundW(
+                cue.as_ptr().cast(),
+                0,
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
     }
 }
 
@@ -173,14 +271,17 @@ struct State {
     icon: HICON,
     taskbar_message: u32,
     target_focus: HWND,
-    last_phrase: String,
+    target_app_name: Option<String>,
+    private_edit: bool,
+    output_warning: Option<String>,
     capture_report: String,
     waveform: [f32; 11],
     custom_pressed: bool,
     dragging: bool,
     drag_origin: POINT,
     drag_rect: RECT,
-    last_down: bool,
+    hotkeys: HotkeyState,
+    hotkey_clock: Instant,
     rec: Option<Recorder>,
     test_rec: Option<Recorder>,
     test_started: Instant,
@@ -189,6 +290,8 @@ struct State {
     lang: &'static str,
     started: Instant,
     waiting: Option<Receiver<Result<(String, String), String>>>,
+    worker_cancel: Option<CancellationToken>,
+    history: crate::history::History,
     message: String,
     hide_at: Option<Instant>,
 }
@@ -204,8 +307,10 @@ impl State {
     fn report_capture(&self, outcome: &str) {
         if let Some(parent) = self.settings_path.parent() {
             let _ = std::fs::create_dir_all(parent);
-            let _ = std::fs::write(parent.join("last-dictation.txt"),
-                format!("{}\noutcome={}\n", self.capture_report, outcome));
+            let _ = std::fs::write(
+                parent.join("last-dictation.txt"),
+                format!("{}\noutcome={}\n", self.capture_report, outcome),
+            );
         }
     }
     fn capture_error(&mut self, hwnd: HWND, message: String, outcome: &str) {
@@ -215,7 +320,9 @@ impl State {
         }
         self.show(hwnd, message);
         self.hide_at = Some(Instant::now() + Duration::from_secs(5));
-        if self.settings.beeps { play_cue(3); }
+        if self.settings.beeps {
+            play_cue(3);
+        }
     }
     fn show(&mut self, hwnd: HWND, s: String) {
         self.message = s;
@@ -241,7 +348,8 @@ impl State {
             _ => return None,
         };
         WhisperEngine::from_base(&self.base, "large-v3-turbo", device)
-            .ok().map(|w| w.with_prompt(&self.settings.prompt))
+            .ok()
+            .map(|w| w.with_prompt(&self.settings.prompt))
     }
     fn ready(&self) -> bool {
         self.whisper()
@@ -266,8 +374,11 @@ impl State {
         }
         self.capture_report = format!(
             "microphone={}\nbackend={}\nhotkey={}\ncustom_key={}\ncustom_mods={}",
-            self.settings.microphone, self.settings.backend, self.settings.hotkey,
-            self.settings.custom_key, self.settings.custom_mods,
+            self.settings.microphone,
+            self.settings.backend,
+            self.settings.hotkey,
+            self.settings.custom_key,
+            self.settings.custom_mods,
         );
         if !self.ready() {
             self.report_capture("model_missing");
@@ -292,6 +403,15 @@ impl State {
             return;
         }
         self.target_focus = focused_child(self.target);
+        self.private_edit = crate::target_app::native_password_field(self.target_focus);
+        self.target_app_name = if !self.private_edit
+            && (self.settings.history_enabled || self.settings.profile_enabled)
+        {
+            crate::target_app::executable_basename(self.target)
+        } else {
+            None
+        };
+        self.output_warning = None;
         self.target_valid = true;
         unsafe {
             let thread = GetWindowThreadProcessId(self.target, std::ptr::null_mut());
@@ -299,7 +419,8 @@ impl State {
                 .settings
                 .recognition_lang(GetKeyboardLayout(thread) as usize);
         }
-        self.capture_report.push_str(&format!("\nlanguage={}", self.lang));
+        self.capture_report
+            .push_str(&format!("\nlanguage={}", self.lang));
         self.hide_at = None;
         match Recorder::start(self.settings.microphone) {
             Ok(rec) => {
@@ -311,7 +432,9 @@ impl State {
                     hwnd,
                     format!("{}  0:00", self.status("Listening", "Запись")),
                 );
-                if self.settings.beeps { play_cue(0); }
+                if self.settings.beeps {
+                    play_cue(0);
+                }
             }
             Err(e) => {
                 self.custom_pressed = false;
@@ -320,15 +443,47 @@ impl State {
         }
     }
     fn cancel_recording(&mut self, hwnd: HWND) {
-        if self.rec.take().is_some() { self.report_capture("cancelled"); }
+        let captured = self.rec.take().is_some();
+        let recognizing = self.waiting.take().is_some();
+        if let Some(token) = self.worker_cancel.take() {
+            token.cancel();
+        }
+        if captured || recognizing {
+            self.report_capture("cancelled");
+        }
         self.custom_pressed = false;
+        self.target_valid = false;
+        self.hotkeys.reset(raw_hotkey(&self.settings));
+        self.hide_at = None;
         self.idle(hwnd);
+    }
+    fn cancel_gesture(&mut self, hwnd: HWND, escape: bool) {
+        self.cancel_recording(hwnd);
+        let reason = if escape {
+            "escape_cancelled"
+        } else {
+            "shortcut_conflict"
+        };
+        self.report_capture(reason);
+        let message = if escape {
+            self.status("Cancelled", "Отменено")
+        } else {
+            self.status("Shortcut - cancelled", "Сочетание клавиш — отменено")
+        };
+        if let Some(p) = self.panel.as_ref() {
+            p.set_status(&message);
+        }
+        self.show(hwnd, message);
+        self.hide_at = Some(Instant::now() + Duration::from_secs(2));
+        // Escape or conflict requires a new observed key release, never rearms a held key.
+        self.hotkeys.reset(true);
     }
     fn finish_recording(&mut self, hwnd: HWND) {
         let Some(rec) = self.rec.take() else {
             return;
         };
         self.custom_pressed = false;
+        self.hotkeys.reset(raw_hotkey(&self.settings));
         let samples = match rec.try_finish() {
             Ok(v) => v,
             Err(e) => {
@@ -338,39 +493,59 @@ impl State {
         };
         let peak = samples.iter().fold(0.0f32, |p, &x| p.max(x.abs()));
         let rms = (samples.iter().map(|&x| (x as f64).powi(2)).sum::<f64>()
-            / samples.len().max(1) as f64).sqrt();
+            / samples.len().max(1) as f64)
+            .sqrt();
         self.capture_report.push_str(&format!(
-            "\nsamples={}\nduration_sec={:.3}\npeak={:.6}\nrms={:.6}", samples.len(),
-            samples.len() as f64 / 16000.0, peak, rms));
+            "\nsamples={}\nduration_sec={:.3}\npeak={:.6}\nrms={:.6}",
+            samples.len(),
+            samples.len() as f64 / 16000.0,
+            peak,
+            rms
+        ));
         if samples.len() < 3200 {
-            self.capture_error(hwnd, self.status(
-                "Hold the hotkey while speaking",
-                "Удерживайте клавишу и говорите"), "capture_too_short");
+            self.capture_error(
+                hwnd,
+                self.status(
+                    "Hold the hotkey while speaking",
+                    "Удерживайте клавишу и говорите",
+                ),
+                "capture_too_short",
+            );
             return;
         }
         self.report_capture("recognizing");
-        if self.settings.beeps { play_cue(1); }
+        if self.settings.beeps {
+            play_cue(1);
+        }
         let (tx, rx) = mpsc::channel();
         let engine = self.engine.clone();
         let whisper = self.whisper();
         let lang = self.lang;
+        let cancel = CancellationToken::default();
+        self.worker_cancel = Some(cancel.clone());
         self.waiting = Some(rx);
         self.show(hwnd, self.status("Recognizing…", "Распознавание…"));
         std::thread::spawn(move || {
             let result = if let Some(w) = whisper {
-                w.transcribe(&samples, lang).map(|r| (r.language, r.text))
+                w.transcribe_cancelable(&samples, lang, &cancel)
+                    .map(|r| (r.language, r.text))
             } else {
-                engine.transcribe(&samples, lang)
+                engine.transcribe_cached_cancelable(&samples, lang, &cancel)
             };
-            let _ = tx.send(result);
+            if !cancel.is_cancelled() {
+                let _ = tx.send(result);
+            }
         });
     }
     fn click_pill(&mut self, hwnd: HWND) {
         if self.rec.is_some() {
             self.finish_recording(hwnd);
-        } else if self.waiting.is_none() {
+        } else if self.waiting.is_some() {
+            self.cancel_gesture(hwnd, true);
+        } else {
             self.start_recording(hwnd);
             self.custom_pressed = self.rec.is_some();
+            self.hotkeys.reset(raw_hotkey(&self.settings));
         }
     }
     fn test_microphone(&mut self, hwnd: HWND) {
@@ -484,16 +659,28 @@ impl State {
         }
         if let Some(p) = self.panel.as_ref() {
             self.settings = p.read_settings(&self.settings);
-            if let Err(e) = self.settings.save(&self.settings_path) {
+            let history_error = self
+                .history
+                .configure(self.settings.history_enabled, self.settings.history_days)
+                .err();
+            if history_error.is_some() {
+                self.settings.history_enabled = false;
+                let _ = self.history.configure(false, self.settings.history_days);
+            }
+            let saved = self.settings.save(&self.settings_path);
+            p.relabel(&self.settings);
+            p.set_pause(self.paused, self.settings.russian_ui);
+            p.refresh_history(&self.history);
+            if let Err(e) = saved {
                 p.set_status(&format!("Settings not saved: {e}"));
+            } else if let Some(e) = history_error {
+                p.set_status(&format!("History disabled: {e}"));
             } else {
                 p.set_status(&self.status("Settings saved", "Настройки сохранены"));
             }
-            p.relabel(&self.settings);
-            p.set_pause(self.paused, self.settings.russian_ui);
         }
         self.cancel_recording(hwnd);
-        self.last_down = true; // do not start a recording due to pressing Apply or a held key
+        self.hotkeys.reset(true); // require release after applying settings
     }
     fn pause(&mut self, hwnd: HWND) {
         self.paused = !self.paused;
@@ -509,24 +696,69 @@ impl State {
         if self.paused {
             return Err("Dictation paused".into());
         }
-        if !self.target_valid {
-            self.last_phrase = text.to_string();
-            return Err(self.status(
-                "Focus changed; phrase saved for recovery",
-                "Фокус изменился; фраза сохранена для повтора",
-            ));
-        }
-        if self.settings.voice_commands {
+        // Never allow dictionary substitution to turn ordinary speech into a command.
+        if self.settings.voice_commands && self.target_valid && !self.private_edit {
             if let Some(cmd) = gui::voice_command(text) {
                 return gui::execute_command(cmd, self.target);
             }
         }
-        self.last_phrase = text.to_string();
-        insert(self.target, self.target_focus, text, self.settings.trailing_space, self.settings.auto_enter)
+        let mut output = text.to_owned();
+        if self.settings.profile_enabled && !self.private_edit {
+            match crate::profiles::Profiles::from_file(
+                &self.settings_path.with_file_name("profiles.txt"),
+            ) {
+                Ok(profiles) => output = profiles.apply(text, self.target_app_name.as_deref()),
+                Err(_) => {
+                    self.output_warning = Some(self.status(
+                        "Dictionary invalid; original text retained",
+                        "Ошибка словаря; исходный текст сохранён",
+                    ))
+                }
+            }
+        }
+        if output.trim().is_empty() {
+            return Err(self.status("Dictionary removed the phrase", "Словарь удалил фразу"));
+        }
+        // Only finalized, non-cancelled recognized text is eligible for recovery/history.
+        // Native password edit controls are excluded from both RAM recovery and disk history.
+        if !self.private_edit {
+            if self
+                .history
+                .record(&output, self.target_app_name.as_deref())
+                .is_err()
+            {
+                self.output_warning =
+                    Some(self.status("History could not be saved", "Не удалось сохранить историю"));
+            }
+            if let Some(p) = self.panel.as_ref() {
+                p.refresh_history(&self.history);
+            }
+        }
+        if !self.target_valid {
+            return Err(if self.private_edit {
+                self.status(
+                    "Focus changed; private field text discarded",
+                    "Фокус изменился; текст приватного поля отброшен",
+                )
+            } else {
+                self.status(
+                    "Focus changed; phrase saved for recovery",
+                    "Фокус изменился; фраза сохранена для восстановления",
+                )
+            });
+        }
+        insert(
+            self.target,
+            self.target_focus,
+            &output,
+            self.settings.trailing_space,
+            self.settings.auto_enter,
+        )
     }
     fn tick(&mut self, hwnd: HWND) {
         unsafe {
-            let down = custom_down(&self.settings);
+            let binding = sample_binding(&self.settings);
+            let escape = key_down(VK_ESCAPE);
             let in_panel = self
                 .panel
                 .as_ref()
@@ -536,7 +768,7 @@ impl State {
             }
             if self.test_rec.is_some() {
                 let mut finished =
-                    self.test_started.elapsed() >= Duration::from_secs(5) || !in_panel;
+                    self.test_started.elapsed() >= Duration::from_secs(5) || !in_panel || escape;
                 if let Some(rec) = self.test_rec.as_mut() {
                     if rec.collect(true).is_err() {
                         finished = true;
@@ -555,38 +787,68 @@ impl State {
                         );
                     }
                 }
-                self.last_down = down;
+                self.hotkeys.reset(binding.raw);
                 return;
             }
-            let edge = down && !self.last_down;
-            let shortcut =
-                self.settings.hotkey < 2 && (0x30..=0x5a).any(|k| GetAsyncKeyState(k) < 0);
-            if edge && !shortcut && !in_panel && !self.paused && self.waiting.is_none() {
-                if self.settings.toggle && self.rec.is_some() {
-                    self.finish_recording(hwnd);
-                } else if self.rec.is_none() {
-                    self.start_recording(hwnd);
-                }
-            }
-            if self.rec.is_some() && (shortcut || self.paused || GetForegroundWindow() != self.target) {
-                let reason = if shortcut {"shortcut_conflict"} else if self.paused {"paused"} else {"target_changed"};
+            if self.rec.is_some() && (self.paused || GetForegroundWindow() != self.target) {
+                let reason = if self.paused {
+                    "paused"
+                } else {
+                    "target_changed"
+                };
                 self.cancel_recording(hwnd);
                 self.report_capture(reason);
                 if reason == "target_changed" {
-                    self.capture_error(hwnd, self.status("Recording cancelled: window changed",
-                        "Запись отменена: изменилось окно"), reason);
+                    self.capture_error(
+                        hwnd,
+                        self.status(
+                            "Recording cancelled: window changed",
+                            "Запись отменена: изменилось окно",
+                        ),
+                        reason,
+                    );
                 }
+            }
+            let activity = if self.waiting.is_some() {
+                HotkeyActivity::Recognizing
+            } else if self.rec.is_some() {
+                HotkeyActivity::Recording
+            } else {
+                HotkeyActivity::Idle
+            };
+            let gesture = HotkeyInput {
+                now: self
+                    .hotkey_clock
+                    .elapsed()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64,
+                target: GetForegroundWindow() as usize,
+                raw_down: binding.raw,
+                chord_down: binding.chord,
+                conflict: binding.conflict,
+                unrelated: binding.unrelated,
+                escape,
+                enabled: !in_panel && !self.paused && self.setup.is_none(),
+                guard: binding.guard,
+                manual: self.custom_pressed,
+                activity,
+            };
+            match self.hotkeys.step(hotkey_mode(&self.settings), gesture) {
+                HotkeyAction::Start => self.start_recording(hwnd),
+                HotkeyAction::Finish => self.finish_recording(hwnd),
+                HotkeyAction::Cancel => self.cancel_gesture(hwnd, escape),
+                HotkeyAction::None => {}
             }
             let mut finished = false;
             if let Some(rec) = self.rec.as_mut() {
                 if let Err(e) = rec.collect(true) {
                     self.rec.take();
                     self.capture_error(hwnd, e, "capture_collect_failed");
-                    self.last_down = down;
+                    self.hotkeys.reset(binding.raw);
                     return;
                 }
                 let secs = self.started.elapsed().as_secs();
-                finished = secs >= 120 || (!down && !self.settings.toggle && !self.custom_pressed);
+                finished = secs >= 120;
                 self.waveform.rotate_left(1);
                 self.waveform[10] = rec.level;
                 self.message = format!(
@@ -604,7 +866,8 @@ impl State {
             if finished {
                 self.finish_recording(hwnd);
             }
-            if !down
+            if !binding.raw
+                && !escape
                 && ![VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
                     .into_iter()
                     .any(|k| GetAsyncKeyState(k as i32) < 0)
@@ -613,30 +876,50 @@ impl State {
                     match r.try_recv() {
                         Ok(result) => {
                             self.waiting = None;
+                            self.worker_cancel = None;
                             match result {
                                 Ok((_, text)) if text.trim().is_empty() => {
-                                    self.capture_error(hwnd, self.status(
-                                        "No speech detected - check mic and language",
-                                        "Речь не распознана: проверьте микрофон и язык"),
-                                        "no_speech_detected");
+                                    self.capture_error(
+                                        hwnd,
+                                        self.status(
+                                            "No speech detected - check mic and language",
+                                            "Речь не распознана: проверьте микрофон и язык",
+                                        ),
+                                        "no_speech_detected",
+                                    );
                                 }
                                 Ok((_, text)) => match self.command_or_insert(&text) {
                                     Ok(()) => {
                                         self.report_capture("recognized_inserted");
-                                        let message = self.status("Inserted", "Вставлено");
-                                        if let Some(p) = self.panel.as_ref() { p.set_status(&message); }
+                                        let message =
+                                            self.output_warning.take().unwrap_or_else(|| {
+                                                self.status("Inserted", "Вставлено")
+                                            });
+                                        if let Some(p) = self.panel.as_ref() {
+                                            p.set_status(&message);
+                                        }
                                         self.show(hwnd, message);
-                                        self.hide_at = Some(Instant::now() + Duration::from_secs(2));
-                                        if self.settings.beeps { play_cue(2); }
+                                        self.hide_at =
+                                            Some(Instant::now() + Duration::from_secs(2));
+                                        if self.settings.beeps {
+                                            play_cue(2);
+                                        }
                                     }
-                                    Err(e) => self.capture_error(hwnd, e, "recognized_insert_failed"),
+                                    Err(e) => {
+                                        self.capture_error(hwnd, e, "recognized_insert_failed")
+                                    }
                                 },
                                 Err(e) => self.capture_error(hwnd, e, "recognition_failed"),
                             }
                         }
                         Err(mpsc::TryRecvError::Disconnected) => {
                             self.waiting = None;
-                            self.capture_error(hwnd, "Recognition stopped".into(), "worker_disconnected");
+                            self.worker_cancel = None;
+                            self.capture_error(
+                                hwnd,
+                                "Recognition stopped".into(),
+                                "worker_disconnected",
+                            );
                         }
                         Err(mpsc::TryRecvError::Empty) => {}
                     }
@@ -676,7 +959,6 @@ impl State {
                 self.idle(hwnd);
                 self.hide_at = None;
             }
-            self.last_down = down;
         }
     }
 }
@@ -692,10 +974,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_PAINT => {
-            let mut ps:PAINTSTRUCT=zeroed();
-            let dc=BeginPaint(hwnd,&mut ps);
-            gui::paint_pill(hwnd,dc,ptr.as_ref());
-            EndPaint(hwnd,&ps);
+            let mut ps: PAINTSTRUCT = zeroed();
+            let dc = BeginPaint(hwnd, &mut ps);
+            gui::paint_pill(hwnd, dc, ptr.as_ref());
+            EndPaint(hwnd, &ps);
             0
         }
         TRAY_MSG if !ptr.is_null() => {
@@ -737,11 +1019,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 s.dragging = false;
                 ReleaseCapture();
                 if (p.x - s.drag_origin.x).abs() + (p.y - s.drag_origin.y).abs() < 5 {
-                    let x=(lp as u32 & 0xffff) as i32;
-                    if x>=232 && s.rec.is_none() && s.waiting.is_none() && s.setup.is_none() {
-                        gui::tray_menu(hwnd,s);
-                    }else{s.click_pill(hwnd);}
-
+                    let x = (lp as u32 & 0xffff) as i32;
+                    if x >= 232 && s.rec.is_none() && s.waiting.is_none() && s.setup.is_none() {
+                        gui::tray_menu(hwnd, s);
+                    } else {
+                        s.click_pill(hwnd);
+                    }
                 }
             }
             0
@@ -756,6 +1039,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_DESTROY => {
+            if !ptr.is_null() {
+                if let Some(token) = (*ptr).worker_cancel.take() {
+                    token.cancel();
+                }
+            }
             if !ptr.is_null() && (*ptr).tray {
                 gui::tray_icon(hwnd, (*ptr).icon, false);
             }
@@ -771,14 +1059,14 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
         SetProcessDPIAware();
         let instance = GetModuleHandleW(null());
         if !self_test {
-            let existing = FindWindowW(wide("SmartGovorilkaPanel91488").as_ptr(), null());
+            let existing = FindWindowW(wide("SmartGovorilkaPanel150").as_ptr(), null());
             if existing != 0 {
                 ShowWindow(existing, SW_SHOWNORMAL);
                 SetForegroundWindow(existing);
                 return Ok(());
             }
         }
-        let class = wide("SmartGovorilkaOverlay");
+        let class = wide("SmartGovorilkaOverlay150");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: instance,
@@ -825,6 +1113,19 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
         if icon == 0 {
             icon = LoadIconW(0, IDI_APPLICATION);
         }
+        let history_path = settings_path.with_file_name("history.txt");
+        let history = match crate::history::History::open(
+            history_path.clone(),
+            settings.history_enabled,
+            settings.history_days,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                settings.history_enabled = false;
+                crate::history::History::open(history_path, false, settings.history_days)
+                    .map_err(|e| format!("Cannot initialize history: {e}"))?
+            }
+        };
         let mut state = Box::new(State {
             engine,
             base: base.to_path_buf(),
@@ -837,14 +1138,17 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             icon,
             taskbar_message: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             target_focus: 0,
-            last_phrase: String::new(),
+            target_app_name: None,
+            private_edit: false,
+            output_warning: None,
             capture_report: String::new(),
             waveform: [0.; 11],
             custom_pressed: false,
             dragging: false,
             drag_origin: zeroed(),
             drag_rect: zeroed(),
-            last_down: true,
+            hotkeys: HotkeyState::default(),
+            hotkey_clock: Instant::now(),
             rec: None,
             test_rec: None,
             test_started: Instant::now(),
@@ -853,6 +1157,8 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
             lang: "en",
             started: Instant::now(),
             waiting: None,
+            worker_cancel: None,
+            history,
             message: "SMART".into(),
             hide_at: None,
         });
@@ -864,12 +1170,23 @@ pub fn run(engine: Engine, base: &Path, self_test: bool) -> Result<(), String> {
                 return Err("Settings roundtrip failed".into());
             }
             panel.selftest_prompt_switches(&state.settings)?;
-            if let Some(path)=std::env::var_os("SMART_CAPTURE_SETTINGS_BMP") {
-                let mut sample=state.settings.clone();
-                sample.russian_ui=true;
-                sample.always_pill=true;
-                sample.backend=0;
+            panel.selftest_pages(&state.settings)?;
+            panel.selftest_history()?;
+            if let Some(path) = std::env::var_os("SMART_CAPTURE_SETTINGS_BMP") {
+                let mut sample = state.settings.clone();
+                sample.russian_ui = true;
+                sample.always_pill = true;
+                sample.backend = 0;
                 panel.relabel(&sample);
+                let page = std::env::var("SMART_CAPTURE_SETTINGS_PAGE")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    .min(3);
+                panel.show_page(page);
+                if panel.history_visible() {
+                    panel.refresh_history(&state.history);
+                }
                 panel.capture_preview(std::path::Path::new(&path))?;
             }
             panel.close();
@@ -909,19 +1226,36 @@ mod owned_window_test {
         unsafe {
             struct TestWindow(HWND);
             impl Drop for TestWindow {
-                fn drop(&mut self) { unsafe { DestroyWindow(self.0); } }
+                fn drop(&mut self) {
+                    unsafe {
+                        DestroyWindow(self.0);
+                    }
+                }
             }
             let hwnd = CreateWindowExW(
-                0, wide("EDIT").as_ptr(), wide("").as_ptr(),
+                0,
+                wide("EDIT").as_ptr(),
+                wide("").as_ptr(),
                 WS_POPUP | WS_VISIBLE | WS_BORDER | ES_MULTILINE as u32,
-                100, 100, 480, 160, 0, 0, GetModuleHandleW(null()), null(),
+                100,
+                100,
+                480,
+                160,
+                0,
+                0,
+                GetModuleHandleW(null()),
+                null(),
             );
             assert_ne!(hwnd, 0, "test-owned edit creation failed");
             let _guard = TestWindow(hwnd);
             ShowWindow(hwnd, SW_SHOWNORMAL);
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
-            assert_eq!(GetForegroundWindow(), hwnd, "CI desktop did not allow test focus");
+            assert_eq!(
+                GetForegroundWindow(),
+                hwnd,
+                "CI desktop did not allow test focus"
+            );
             assert_eq!(GetFocus(), hwnd, "test edit has no focus");
             assert!(insert(0, 0, "never inserted", false, false).is_err());
             // Use the ordinary insertion path on the test-owned control.
@@ -937,21 +1271,39 @@ mod owned_window_test {
                 let mut text = [0u16; 128];
                 let n = GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32);
                 observed = String::from_utf16_lossy(&text[..n.max(0) as usize]);
-                if observed == "Привет / Hello \r\n" { break; }
+                if observed == "Привет / Hello \r\n" {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
             assert_eq!(observed, "Привет / Hello \r\n");
             let mut settings = Settings::default();
             settings.hotkey = 2; // F8; no keyboard layout dependency.
-            assert_eq!(GetForegroundWindow(), hwnd, "test lost focus before key check");
-            let key_input = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: VK_F8, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 }
-            }};
+            assert_eq!(
+                GetForegroundWindow(),
+                hwnd,
+                "test lost focus before key check"
+            );
+            let key_input = |flags| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_F8,
+                        wScan: 0,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
             assert_eq!(SendInput(1, &key_input(0), size_of::<INPUT>() as i32), 1);
             let end = Instant::now() + Duration::from_millis(300);
             let mut detected = false;
             while Instant::now() < end {
-                if custom_down(&settings) { detected = true; break; }
+                if custom_down(&settings) {
+                    detected = true;
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(10));
             }
             // Always release the synthetic key before asserting detection.

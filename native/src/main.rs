@@ -5,6 +5,12 @@ use std::path::PathBuf;
 mod config;
 #[cfg(windows)]
 mod desktop;
+#[cfg(windows)]
+mod history;
+#[cfg(windows)]
+mod profiles;
+#[cfg(windows)]
+mod target_app;
 fn run() -> Result<(), String> {
     let base = std::env::var_os("SMART_NATIVE_HOME")
         .map(PathBuf::from)

@@ -28,7 +28,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if first == "--help" || first.is_empty() {
-        println!("SMART 1.4.9.0 PHOENIX Rust CLI\n--transcribe FILE.wav [en|ru|uk|auto]\nSMART_NATIVE_HOME sets the asset root. Run SMART.exe for the desktop UI.");
+        println!("SMART 1.5.0.0 Rust CLI\n--transcribe FILE.wav [en|ru|uk|auto]\nSMART_NATIVE_HOME sets the asset root. Run SMART.exe for the desktop UI.");
         return Ok(());
     }
     Err("Unknown argument; try --help".into())

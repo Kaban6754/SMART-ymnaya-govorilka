@@ -1,0 +1,70 @@
+name: SMART dark installer validation
+on:
+  push:
+    branches:
+      - qa/dark-installer-1.5.0.1
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and hash exact published SMART 1.5.0 payload
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force payload,output | Out-Null
+          $zip=Join-Path $PWD 'output\SMART-1.5.0.0-rust-win-x64.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip' -OutFile $zip
+          if((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '08aa14546c38cf8864a0ae88c84ef8534322c42e017b8e88d53f78a8cf34b352'){throw 'Published portable hash mismatch'}
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $PWD 'payload')
+      - name: Build new dark Inno Setup installer without rebuilding app
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc)){throw 'Inno Setup 6 compiler missing'}
+          & $iscc "/DStageDir=$PWD\payload" "/DOutputDir=$PWD\output" '/DAppVersion=1.5.0.1' "$PWD\native\tools\installer-dark.iss"
+          if($LASTEXITCODE){throw 'Dark installer compilation failed'}
+          $setup=Join-Path $PWD 'output\SMART-1.5.0.1-rust-setup-win-x64.exe'
+          $sha=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SMART-1.5.0.1-rust-setup-win-x64.exe" | Set-Content -LiteralPath 'output\SMART-1.5.0.1-rust-SHA256SUMS.txt' -Encoding ASCII
+          Write-Host "Installer SHA-256: $sha"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMART-dark-installer-build
+          path: output/*
+          if-no-files-found: error
+          compression-level: 0
+  acceptance:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            mode: clean
+            lang: russian
+          - os: windows-2022
+            mode: upgrade
+            lang: english
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SMART-dark-installer-build
+          path: output
+      - name: Capture actual dark wizard in native Windows
+        shell: pwsh
+        run: ./native/tools/preview_dark_installer.ps1 -Setup "$PWD\output\SMART-1.5.0.1-rust-setup-win-x64.exe" -Language '${{ matrix.lang }}' -Output "$PWD\screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SMART-dark-installer-preview-${{ matrix.lang }}
+          path: screens/*.png
+          if-no-files-found: error
+      - name: Verify install, upgrade, byte-identical app and uninstall
+        shell: pwsh
+        run: ./native/tools/verify_dark_installer.ps1 -PackageRoot './output' -Mode '${{ matrix.mode }}' -Language '${{ matrix.lang }}'

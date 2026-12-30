@@ -1,4 +1,4 @@
-//! Native Phoenix settings matching the original SMART dark cards, plus scoped capture UI.
+//! SMART 1.5 native workspace: original dark-mint navigation, local controls and scoped capture.
 use super::{wide, Settings, State, TRAY_MSG};
 use std::{
     cell::{Cell, RefCell},
@@ -9,6 +9,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     Media::Audio::*,
+    System::{DataExchange::*, Memory::*},
     UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -32,19 +33,31 @@ const MENU_VOICE_COMMAND: usize = 1103;
 const MENU_PRIORITY: usize = 1110;
 const PRESET_FIRST: usize = 1020;
 const CAPTURE_TIMER: usize = 7701;
-const BG: COLORREF = 0x161414;
-const CARD: COLORREF = 0x232020;
-const OUTLINE: COLORREF = 0x383434;
-const INPUT: COLORREF = 0x1b1919;
-const BTN: COLORREF = 0x2e2a2a;
-const BTN_FOCUS: COLORREF = 0x4e4949;
-const BTN_PRIMARY: COLORREF = 0x5d5656;
-const BTN_ACTIVE: COLORREF = 0x1b1b99;
-const TEXT: COLORREF = 0xf9f5f1;
-const MUTED: COLORREF = 0xe1d5cb;
-const SUBTLE: COLORREF = 0x9d9696;
-const SECTION: COLORREF = 0xc9c4c4;
-const LEVEL: COLORREF = 0x81b910;
+const NAV_FIRST: usize = 1200;
+const HISTORY_SEARCH: usize = 1210;
+const HISTORY_LIST: usize = 1211;
+const HISTORY_COPY: usize = 1212;
+const HISTORY_CLEAR: usize = 1213;
+const HISTORY_REFRESH: usize = 1214;
+const HISTORY_LAST: usize = 1215;
+const EDIT_PROFILES: usize = 1216;
+
+const BG: COLORREF = 0x191310;
+const SIDEBAR: COLORREF = 0x201915;
+const CARD: COLORREF = 0x28201a;
+const OUTLINE: COLORREF = 0x3d332b;
+const INPUT: COLORREF = 0x1c1610;
+const BTN: COLORREF = 0x372e23;
+const BTN_FOCUS: COLORREF = 0x4a4130;
+const BTN_PRIMARY: COLORREF = 0xbed580;
+const BTN_ACTIVE: COLORREF = 0x283b66;
+const TEXT: COLORREF = 0xfaf7f5;
+const MUTED: COLORREF = 0xdbd1c9;
+const SUBTLE: COLORREF = 0xa99b8f;
+const SECTION: COLORREF = 0xcbe5a0;
+const LEVEL: COLORREF = 0xb2d46f;
+const NAV_ACTIVE: COLORREF = 0x383b22;
+const DRAW_LIST: u32 = 2;
 const DRAW_BUTTON: u32 = 4;
 const DRAW_COMBO: u32 = 3;
 const DRAW_STATIC: u32 = 5;
@@ -96,6 +109,9 @@ enum LabelRole {
     Section,
     Card,
     CardSubtle,
+    SideBrand,
+    SideSubtle,
+    PageSubtitle,
 }
 struct Label {
     hwnd: HWND,
@@ -107,6 +123,22 @@ struct Label {
 pub(super) struct Panel {
     pub hwnd: HWND,
     labels: Vec<Label>,
+    page: Cell<usize>,
+    pages: [Vec<HWND>; 4],
+    nav: [HWND; 4],
+    history_enable: HWND,
+    history_days: HWND,
+    history_search: HWND,
+    history_list: HWND,
+    history_copy: HWND,
+    history_last: HWND,
+    history_rows: RefCell<Vec<(String, String)>>,
+    history_retention: RefCell<Vec<u32>>,
+    profile_edit: HWND,
+    history_clear: HWND,
+    history_refresh: HWND,
+    history_status: HWND,
+    profiles: HWND,
     capture: HWND,
     capture_hint: HWND,
     presets: [HWND; 6],
@@ -148,6 +180,7 @@ pub(super) struct Panel {
     russian: Cell<bool>,
     scale: f32,
     bg_brush: HBRUSH,
+    side_brush: HBRUSH,
     card_brush: HBRUSH,
     input_brush: HBRUSH,
     font: HFONT,
@@ -316,7 +349,7 @@ impl Panel {
         overlay: HWND,
         state: &mut State,
     ) -> Result<Self, String> {
-        let class = wide("SmartGovorilkaPanel91488");
+        let class = wide("SmartGovorilkaPanel150");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(panel_proc),
             hInstance: instance,
@@ -331,26 +364,27 @@ impl Panel {
         let mut area: RECT = zeroed();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0);
         let avail_h = (area.bottom - area.top).max(500) as f32;
-        let scale = ((avail_h - 58.0) / 946.0)
-            .min((area.right - area.left) as f32 / 570.0)
+        let scale = ((avail_h - 58.0) / 720.0)
+            .min((area.right - area.left) as f32 / 900.0)
             .clamp(0.48, 1.0);
         let bg_brush = CreateSolidBrush(BG);
+        let side_brush = CreateSolidBrush(SIDEBAR);
         let card_brush = CreateSolidBrush(CARD);
         let input_brush = CreateSolidBrush(INPUT);
-        let font = make_font(sc(12, scale), 400);
-        let title_font = make_font(sc(20, scale), 700);
-        let section_font = make_font(sc(12, scale), 700);
-        let small_font = make_font(sc(11, scale), 400);
+        let font = make_font(sc(13, scale), 400);
+        let title_font = make_font(sc(27, scale), 700);
+        let section_font = make_font(sc(15, scale), 600);
+        let small_font = make_font(sc(12, scale), 400);
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         let exstyle = WS_EX_APPWINDOW;
-        let mut outer = rect(0, 0, 549, 946, scale);
+        let mut outer = rect(0, 0, 880, 720, scale);
         AdjustWindowRectEx(&mut outer, style, 0, exstyle);
         let w = outer.right - outer.left;
         let h = outer.bottom - outer.top;
         let hwnd = CreateWindowExW(
             exstyle,
             class.as_ptr(),
-            wide("SMART ymnaya govorilka — Настройки").as_ptr(),
+            wide("SMART — 1.5.0").as_ptr(),
             style,
             (area.left + area.right - w) / 2,
             (area.top + area.bottom - h) / 2,
@@ -364,6 +398,7 @@ impl Panel {
         if hwnd == 0 {
             for o in [
                 bg_brush,
+                side_brush,
                 card_brush,
                 input_brush,
                 font,
@@ -380,6 +415,22 @@ impl Panel {
         let mut p = Self {
             hwnd,
             labels: Vec::new(),
+            page: Cell::new(0),
+            pages: std::array::from_fn(|_| Vec::new()),
+            nav: [0; 4],
+            history_enable: 0,
+            history_days: 0,
+            history_search: 0,
+            history_list: 0,
+            history_copy: 0,
+            history_last: 0,
+            history_rows: RefCell::new(Vec::new()),
+            history_retention: RefCell::new(vec![1, 3, 7, 14, 30, 60, 90]),
+            profile_edit: 0,
+            history_clear: 0,
+            history_refresh: 0,
+            history_status: 0,
+            profiles: 0,
             capture: 0,
             capture_hint: 0,
             presets: [0; 6],
@@ -421,6 +472,7 @@ impl Panel {
             russian: Cell::new(state.settings.russian_ui),
             scale,
             bg_brush,
+            side_brush,
             card_brush,
             input_brush,
             font,
@@ -429,137 +481,317 @@ impl Panel {
             small_font,
         };
         use LabelRole::*;
-        // Original screenshot client-area layout (549 by 946 physical pixels at scale=1).
-        // Preserve the four Qt cards, exact margins, row spacing, and rounded control geometry.
+        // Sidebar is persistent across all pages; no inherited Hex identity or assets.
         for (en, ru, role, x, y, w, h) in [
+            ("SMART", "SMART", SideBrand, 24, 24, 150, 38),
             (
-                "SMART ymnaya govorilka",
-                "SMART ymnaya govorilka",
-                Title,
-                18,
-                14,
-                350,
-                28,
+                "VOICE WORKSPACE",
+                "ГОЛОСОВОЙ ВВОД",
+                SideSubtle,
+                24,
+                64,
+                160,
+                20,
+            ),
+            ("WORKSPACE", "ПРОСТРАНСТВО", SideSubtle, 24, 106, 160, 18),
+            (
+                "LOCAL FIRST",
+                "ЛОКАЛЬНЫЙ РЕЖИМ",
+                SideSubtle,
+                24,
+                578,
+                158,
+                20,
             ),
             (
-                "v1.4.9.0  •  Rust",
-                "v1.4.9.0  •  Rust",
-                Version,
-                355,
-                23,
-                176,
-                17,
+                "Audio stays on this device",
+                "Аудио только на устройстве",
+                SideSubtle,
+                24,
+                604,
+                159,
+                34,
             ),
-            (
-                "ACTIVATION & HOTKEY",
-                "УПРАВЛЕНИЕ И ГОРЯЧАЯ КЛАВИША",
-                Section,
-                21,
-                58,
-                510,
-                19,
-            ),
-            ("Hotkey:", "Горячая клавиша:", Card, 33, 104, 115, 21),
-            ("Quick presets:", "Быстрый выбор:", Card, 33, 142, 115, 21),
-            ("Hotkey mode:", "Режим клавиши:", Card, 33, 176, 115, 21),
-            (
-                "Floating pill:",
-                "Плавающая кнопка:",
-                Card,
-                33,
-                219,
-                120,
-                21,
-            ),
-            ("MICROPHONE", "МИКРОФОН", Section, 21, 274, 510, 19),
-            ("Input device:", "Устройство ввода:", Card, 33, 320, 110, 21),
-            ("Sound level:", "Уровень звука:", Card, 33, 363, 109, 21),
-            (
-                "SPEECH RECOGNITION (ASR)",
-                "РАСПОЗНАВАНИЕ РЕЧИ (ASR)",
-                Section,
-                21,
-                415,
-                510,
-                19,
-            ),
-            ("Speech model:", "Модель речи:", Card, 33, 461, 118, 21),
-            (
-                "Compute device:",
-                "Устройство расчёта:",
-                Card,
-                33,
-                504,
-                123,
-                21,
-            ),
-            ("Speech language:", "Язык речи:", Card, 33, 547, 118, 21),
-            (
-                "Prompt dictionary:",
-                "Словарь-подсказка:",
-                Card,
-                33,
-                590,
-                123,
-                21,
-            ),
-            ("Release VRAM:", "Освобождать VRAM:", Card, 33, 633, 123, 21),
-            (
-                "TEXT & SYSTEM",
-                "ВСТАВКА ТЕКСТА И СИСТЕМА",
-                Section,
-                21,
-                689,
-                510,
-                19,
-            ),
+            ("v1.5.0 · Rust", "v1.5.0 · Rust", Version, 24, 676, 159, 18),
         ] {
             p.label(instance, en, ru, role, x, y, w, h);
         }
-        p.capture = button(hwnd, instance, font, CAPTURE, 152, 97, 190, 30, scale);
-        p.capture_hint = child(
-            hwnd, instance, "STATIC", "", 0, 350, 103, 166, 25, 0, small_font, scale,
-        );
-        // Original four visible presets; other existing F8/F10 choices remain independently configurable.
-        let positions = [
-            (152, 80),
-            (239, 77),
-            (0, 31),
-            (322, 31),
-            (0, 31),
-            (359, 114),
+        for i in 0..4 {
+            p.nav[i] = button(
+                hwnd,
+                instance,
+                section_font,
+                NAV_FIRST + i,
+                16,
+                134 + i as i32 * 48,
+                164,
+                43,
+                scale,
+            );
+        }
+        let page_labels: [&[(&str, &str, LabelRole, i32, i32, i32, i32)]; 4] = [
+            &[
+                ("General", "Основное", Title, 218, 21, 638, 40),
+                (
+                    "Make SMART yours: hotkeys, microphone and recognition.",
+                    "Настройте управление, микрофон и распознавание.",
+                    PageSubtitle,
+                    219,
+                    62,
+                    638,
+                    20,
+                ),
+                ("Activation", "Управление", Section, 234, 100, 590, 22),
+                ("Hotkey", "Горячая клавиша", Card, 234, 137, 180, 22),
+                ("Quick presets", "Быстрый выбор", Card, 234, 173, 180, 22),
+                (
+                    "Activation mode",
+                    "Режим активации",
+                    Card,
+                    234,
+                    209,
+                    180,
+                    22,
+                ),
+                (
+                    "Floating indicator",
+                    "Плавающий индикатор",
+                    Card,
+                    234,
+                    247,
+                    180,
+                    22,
+                ),
+                ("Microphone", "Микрофон", Section, 234, 299, 590, 22),
+                ("Input device", "Устройство ввода", Card, 234, 331, 180, 22),
+                ("Signal level", "Уровень сигнала", Card, 234, 371, 180, 22),
+                ("Recognition", "Распознавание", Section, 234, 421, 590, 22),
+                ("Speech model", "Модель речи", Card, 234, 455, 180, 22),
+                (
+                    "Compute device",
+                    "Устройство расчёта",
+                    Card,
+                    234,
+                    494,
+                    180,
+                    22,
+                ),
+                ("Speech language", "Язык речи", Card, 234, 533, 180, 22),
+                (
+                    "Custom vocabulary",
+                    "Словарь-подсказка",
+                    Card,
+                    234,
+                    572,
+                    180,
+                    22,
+                ),
+                ("VRAM release", "Освобождение VRAM", Card, 234, 611, 180, 22),
+            ],
+            &[
+                ("Output", "Вставка текста", Title, 218, 21, 638, 40),
+                (
+                    "Fine-tune text delivery, feedback and your desktop experience.",
+                    "Настройте вставку текста, обратную связь и интерфейс.",
+                    PageSubtitle,
+                    219,
+                    62,
+                    638,
+                    20,
+                ),
+                (
+                    "Text delivery",
+                    "Вставка текста",
+                    Section,
+                    234,
+                    103,
+                    590,
+                    22,
+                ),
+                (
+                    "SMART inserts Unicode directly into the active window.",
+                    "SMART вводит Unicode напрямую в активное окно.",
+                    CardSubtle,
+                    260,
+                    288,
+                    570,
+                    21,
+                ),
+                (
+                    "Desktop and language",
+                    "Система и язык",
+                    Section,
+                    234,
+                    371,
+                    590,
+                    22,
+                ),
+                (
+                    "Interface language",
+                    "Язык интерфейса",
+                    Card,
+                    234,
+                    407,
+                    180,
+                    22,
+                ),
+                (
+                    "Fallback language",
+                    "Резервный язык",
+                    Card,
+                    234,
+                    451,
+                    180,
+                    22,
+                ),
+                (
+                    "Unavailable options are disabled until supported.",
+                    "Недоступные функции отключены до их реализации.",
+                    CardSubtle,
+                    260,
+                    606,
+                    565,
+                    21,
+                ),
+            ],
+            &[
+                ("History", "История", Title, 218, 21, 638, 40),
+                (
+                    "An optional, searchable local archive of recognized text.",
+                    "Необязательный локальный архив распознанного текста.",
+                    PageSubtitle,
+                    219,
+                    62,
+                    638,
+                    20,
+                ),
+                (
+                    "Privacy controls",
+                    "Конфиденциальность",
+                    Section,
+                    234,
+                    100,
+                    590,
+                    22,
+                ),
+                ("Keep text for", "Хранить текст", Card, 234, 164, 180, 22),
+                (
+                    "Audio is not retained. History is off by default.",
+                    "Аудио не сохраняется после распознавания. История выключена по умолчанию.",
+                    CardSubtle,
+                    234,
+                    200,
+                    590,
+                    21,
+                ),
+                (
+                    "Recent phrases",
+                    "Недавние фразы",
+                    Section,
+                    234,
+                    255,
+                    590,
+                    22,
+                ),
+            ],
+            &[
+                ("Labs", "Лаборатория", Title, 218, 21, 638, 40),
+                (
+                    "Optional, local-only tools. Try features without changing the defaults.",
+                    "Дополнительные локальные инструменты и настройки.",
+                    PageSubtitle,
+                    219,
+                    62,
+                    638,
+                    20,
+                ),
+                ("Experiments", "Эксперименты", Section, 234, 103, 590, 22),
+                (
+                    "Commands use a restricted, opt-in action list.",
+                    "Команды используют ограниченный список действий.",
+                    CardSubtle,
+                    260,
+                    166,
+                    570,
+                    21,
+                ),
+                (
+                    "Apply local replacements by application name.",
+                    "Локальные замены зависят от активного приложения.",
+                    CardSubtle,
+                    260,
+                    234,
+                    570,
+                    21,
+                ),
+                (
+                    "Engine tools",
+                    "Управление движком",
+                    Section,
+                    234,
+                    332,
+                    590,
+                    22,
+                ),
+                (
+                    "Install model assets locally or pause listening.",
+                    "Установите модель локально или приостановите диктовку.",
+                    CardSubtle,
+                    234,
+                    365,
+                    590,
+                    22,
+                ),
+                ("Maintenance", "Обслуживание", Section, 234, 507, 590, 22),
+                (
+                    "These actions open the update page or SMART uninstaller.",
+                    "Управление обновлениями и удалением приложения.",
+                    CardSubtle,
+                    234,
+                    541,
+                    590,
+                    22,
+                ),
+            ],
         ];
-        for (i, (x, w)) in positions.into_iter().enumerate() {
+        for (page, labels) in page_labels.into_iter().enumerate() {
+            for &(en, ru, role, x, y, w, h) in labels {
+                p.label(instance, en, ru, role, x, y, w, h);
+                p.pages[page].push(p.labels.last().unwrap().hwnd);
+            }
+        }
+        p.capture = button(hwnd, instance, font, CAPTURE, 420, 130, 260, 32, scale);
+        p.capture_hint = child(
+            hwnd, instance, "STATIC", "", 0, 690, 137, 145, 22, 0, small_font, scale,
+        );
+        let mut x = 420;
+        for (i, w) in [72, 71, 35, 35, 35, 119].into_iter().enumerate() {
             p.presets[i] = button(
                 hwnd,
                 instance,
                 small_font,
                 PRESET_FIRST + i,
                 x,
-                136,
+                166,
                 w,
-                23,
+                29,
                 scale,
             );
-            if i == 2 || i == 4 {
-                ShowWindow(p.presets[i], SW_HIDE);
-            }
+            x += w + 5;
         }
-        p.toggle = combo(hwnd, instance, font, 0, 152, 168, 364, scale);
-        p.pill = combo(hwnd, instance, font, 0, 152, 211, 364, scale);
-        p.microphone = combo(hwnd, instance, font, 0, 143, 313, 329, scale);
-        p.mic_refresh = button(hwnd, instance, font, REFRESH_MIC, 482, 315, 34, 30, scale);
+        p.toggle = combo(hwnd, instance, font, 0, 420, 201, 420, scale);
+        p.pill = combo(hwnd, instance, font, 0, 420, 239, 420, scale);
+        p.microphone = combo(hwnd, instance, font, 0, 420, 325, 338, scale);
+        p.mic_refresh = button(hwnd, instance, font, REFRESH_MIC, 768, 325, 72, 33, scale);
         p.mic_level = child(
-            hwnd, instance, "STATIC", "", 0x0000000d, 143, 362, 264, 18, 0, font, scale,
+            hwnd, instance, "STATIC", "", 0x0000000d, 420, 372, 300, 18, 0, font, scale,
         );
-        p.mic_test = button(hwnd, instance, font, TEST_MIC, 416, 356, 100, 30, scale);
-        p.model = combo(hwnd, instance, font, MODEL, 156, 454, 360, scale);
-        p.device = combo(hwnd, instance, font, 0, 156, 497, 360, scale);
-        p.language = combo(hwnd, instance, font, 0, 156, 540, 360, scale);
-        // Whisper supports a bounded context prompt. TinyASR doesn't; it displays the
-        // explanatory disabled face while retaining the user's dictionary behind it.
+        p.mic_test = button(hwnd, instance, font, TEST_MIC, 732, 365, 108, 32, scale);
+        p.model = combo(hwnd, instance, font, MODEL, 420, 448, 420, scale);
+        p.device = combo(hwnd, instance, font, 0, 420, 487, 420, scale);
+        p.language = combo(hwnd, instance, font, 0, 420, 526, 420, scale);
         p.prompt_disabled = child(
-            hwnd, instance, "STATIC", "", 0x0000000d, 156, 583, 360, 34, 0, font, scale,
+            hwnd, instance, "STATIC", "", 0x0000000d, 420, 565, 420, 34, 0, font, scale,
         );
         p.prompt = child(
             hwnd,
@@ -567,50 +799,181 @@ impl Panel {
             "EDIT",
             "",
             WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            166,
-            592,
-            340,
+            430,
+            574,
+            400,
             19,
             0,
             font,
             scale,
         );
-        SendMessageW(p.prompt, 0x00c5, 1000, 0); // EM_LIMITTEXT
+        SendMessageW(p.prompt, 0x00c5, 1000, 0);
         EnableWindow(p.prompt_disabled, 0);
-        ShowWindow(p.prompt, SW_HIDE);
-        p.idle_unload = combo(hwnd, instance, font, 0, 156, 626, 360, scale);
-        EnableWindow(p.prompt, 0);
+        p.idle_unload = combo(hwnd, instance, font, 0, 420, 604, 420, scale);
         EnableWindow(p.idle_unload, 0);
-        p.auto_enter = checkbox(hwnd, instance, font, 33, 723, 483, scale);
-        p.trailing_space = checkbox(hwnd, instance, font, 33, 749, 483, scale);
-        p.clipboard = checkbox(hwnd, instance, font, 33, 775, 483, scale);
-        p.beeps = checkbox(hwnd, instance, font, 33, 801, 483, scale);
-        p.autostart = checkbox(hwnd, instance, font, 33, 827, 483, scale);
-        p.check_updates = checkbox(hwnd, instance, font, 33, 853, 483, scale);
-        EnableWindow(p.clipboard, 0); // Unicode insertion never replaces the clipboard.
-        EnableWindow(p.autostart, 0); // Kept visibly unavailable until implemented.
+        p.pages[0].extend([
+            p.capture,
+            p.capture_hint,
+            p.toggle,
+            p.pill,
+            p.microphone,
+            p.mic_refresh,
+            p.mic_level,
+            p.mic_test,
+            p.model,
+            p.device,
+            p.language,
+            p.prompt_disabled,
+            p.prompt,
+            p.idle_unload,
+        ]);
+        p.pages[0].extend(p.presets);
+        p.auto_enter = checkbox(hwnd, instance, font, 234, 135, 606, scale);
+        p.trailing_space = checkbox(hwnd, instance, font, 234, 174, 606, scale);
+        p.clipboard = checkbox(hwnd, instance, font, 234, 213, 606, scale);
+        p.beeps = checkbox(hwnd, instance, font, 234, 252, 606, scale);
+        EnableWindow(p.clipboard, 0);
+        p.ui = combo(hwnd, instance, font, 0, 420, 400, 420, scale);
+        p.priority = combo(hwnd, instance, font, 0, 420, 444, 420, scale);
+        p.start = checkbox(hwnd, instance, font, 234, 490, 606, scale);
+        p.autostart = checkbox(hwnd, instance, font, 234, 528, 606, scale);
+        p.check_updates = checkbox(hwnd, instance, font, 234, 566, 606, scale);
+        EnableWindow(p.autostart, 0);
         EnableWindow(p.check_updates, 0);
-        // Advanced options introduced by the Rust edition use a compact More menu.
-        p.priority = combo(hwnd, instance, font, 0, 0, 0, 1, scale);
-        p.ui = combo(hwnd, instance, font, 0, 0, 0, 1, scale);
-        p.start = checkbox(hwnd, instance, font, 0, 0, 1, scale);
-        p.commands = checkbox(hwnd, instance, font, 0, 0, 1, scale);
-        p.install = button(hwnd, instance, font, INSTALL, 0, 0, 1, 1, scale);
-        p.pause = button(hwnd, instance, font, PAUSE, 0, 0, 1, 1, scale);
-        for h in [p.priority, p.ui, p.start, p.commands, p.install, p.pause] {
-            ShowWindow(h, SW_HIDE);
-        }
-        p.status = child(
-            hwnd, instance, "STATIC", "", 0, 18, 43, 512, 15, 0, small_font, scale,
+        p.pages[1].extend([
+            p.auto_enter,
+            p.trailing_space,
+            p.clipboard,
+            p.beeps,
+            p.ui,
+            p.priority,
+            p.start,
+            p.autostart,
+            p.check_updates,
+        ]);
+        p.history_enable = checkbox(hwnd, instance, font, 234, 130, 606, scale);
+        p.history_days = combo(hwnd, instance, font, 0, 420, 157, 420, scale);
+        p.history_search = child(
+            hwnd,
+            instance,
+            "EDIT",
+            "",
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            244,
+            293,
+            586,
+            22,
+            HISTORY_SEARCH,
+            font,
+            scale,
         );
-        p.exit = button(hwnd, instance, font, UNINSTALL, 18, 898, 153, 30, scale);
-        p.updates = button(hwnd, instance, font, UPDATES, 181, 898, 96, 30, scale);
-        p.more = button(hwnd, instance, small_font, MORE, 287, 898, 56, 30, scale);
-        p.hide = button(hwnd, instance, font, HIDE, 353, 898, 68, 30, scale);
-        p.apply = button(hwnd, instance, font, APPLY, 431, 896, 100, 34, scale);
+        SendMessageW(p.history_search, 0x00c5, 256, 0);
+        p.history_list = child(
+            hwnd,
+            instance,
+            "LISTBOX",
+            "",
+            WS_TABSTOP
+                | WS_VSCROLL
+                | LBS_NOTIFY as u32
+                | LBS_OWNERDRAWFIXED as u32
+                | LBS_HASSTRINGS as u32
+                | LBS_NOINTEGRALHEIGHT as u32,
+            234,
+            328,
+            606,
+            254,
+            HISTORY_LIST,
+            font,
+            scale,
+        );
+        SendMessageW(p.history_list, LB_SETITEMHEIGHT, 0, sc(50, scale) as LPARAM);
+        p.history_status = child(
+            hwnd, instance, "STATIC", "", 0, 234, 589, 606, 19, 0, small_font, scale,
+        );
+        p.history_copy = button(hwnd, instance, font, HISTORY_COPY, 234, 614, 146, 30, scale);
+        p.history_last = button(hwnd, instance, font, HISTORY_LAST, 390, 614, 150, 30, scale);
+        p.history_refresh = button(
+            hwnd,
+            instance,
+            font,
+            HISTORY_REFRESH,
+            550,
+            614,
+            118,
+            30,
+            scale,
+        );
+        p.history_clear = button(
+            hwnd,
+            instance,
+            font,
+            HISTORY_CLEAR,
+            682,
+            614,
+            158,
+            30,
+            scale,
+        );
+        p.pages[2].extend([
+            p.history_enable,
+            p.history_days,
+            p.history_search,
+            p.history_list,
+            p.history_status,
+            p.history_copy,
+            p.history_last,
+            p.history_refresh,
+            p.history_clear,
+        ]);
+        p.commands = checkbox(hwnd, instance, font, 234, 134, 606, scale);
+        p.profiles = checkbox(hwnd, instance, font, 234, 202, 400, scale);
+        p.profile_edit = button(
+            hwnd,
+            instance,
+            font,
+            EDIT_PROFILES,
+            656,
+            198,
+            184,
+            32,
+            scale,
+        );
+        p.install = button(hwnd, instance, font, INSTALL, 234, 408, 280, 42, scale);
+        p.pause = button(hwnd, instance, font, PAUSE, 534, 408, 306, 42, scale);
+        p.exit = button(hwnd, instance, font, UNINSTALL, 534, 583, 306, 40, scale);
+        p.updates = button(hwnd, instance, font, UPDATES, 234, 583, 280, 40, scale);
+        p.pages[3].extend([
+            p.commands,
+            p.profiles,
+            p.profile_edit,
+            p.install,
+            p.pause,
+            p.exit,
+            p.updates,
+        ]);
+        p.status = child(
+            hwnd, instance, "STATIC", "", 0, 219, 685, 390, 24, 0, small_font, scale,
+        );
+        p.more = button(hwnd, instance, font, MORE, 0, 0, 1, 1, scale);
+        ShowWindow(p.more, SW_HIDE);
+        p.hide = button(hwnd, instance, font, HIDE, 628, 677, 100, 33, scale);
+        p.apply = button(hwnd, instance, font, APPLY, 740, 675, 116, 37, scale);
+        p.show_page(0);
         if p.labels.iter().any(|l| l.hwnd == 0)
             || [
                 p.capture,
+                p.history_enable,
+                p.history_days,
+                p.history_search,
+                p.history_list,
+                p.history_copy,
+                p.history_last,
+                p.profile_edit,
+                p.history_clear,
+                p.history_refresh,
+                p.history_status,
+                p.profiles,
                 p.capture_hint,
                 p.toggle,
                 p.pill,
@@ -645,6 +1008,7 @@ impl Panel {
             ]
             .contains(&0)
             || p.presets.contains(&0)
+            || p.nav.contains(&0)
         {
             p.close();
             return Err("Cannot create all SMART settings controls".into());
@@ -670,6 +1034,203 @@ impl Panel {
         p.status_ready(state.ready());
         Ok(p)
     }
+    pub(super) fn show_page(&self, page: usize) {
+        self.cancel_capture();
+        self.page.set(page.min(3));
+        unsafe {
+            for (i, controls) in self.pages.iter().enumerate() {
+                for h in controls {
+                    ShowWindow(
+                        *h,
+                        if i == self.page.get() {
+                            SW_SHOWNOACTIVATE
+                        } else {
+                            SW_HIDE
+                        },
+                    );
+                }
+            }
+            if self.page.get() == 0 {
+                self.update_prompt_visibility(combo_get(self.model, 0) != 0);
+            }
+            for h in self.nav {
+                InvalidateRect(h, null(), 0);
+            }
+            InvalidateRect(self.hwnd, null(), 1);
+        }
+    }
+    pub(super) fn history_visible(&self) -> bool {
+        self.page.get() == 2
+    }
+    pub(super) fn refresh_history(&self, history: &crate::history::History) {
+        if !self.history_visible() {
+            return;
+        }
+        let query = unsafe { window_text(self.history_search) };
+        self.populate_history(history, &query);
+    }
+    fn populate_history(&self, history: &crate::history::History, query: &str) {
+        let ru = self.russian.get();
+        let rows = history.search(query);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let mut data = Vec::new();
+        for entry in rows {
+            let age = now.saturating_sub(entry.timestamp);
+            let elapsed = if age < 60 {
+                tr(ru, "Just now", "Только что").to_string()
+            } else if age < 3600 {
+                format!("{} {}", age / 60, tr(ru, "min ago", "мин назад"))
+            } else if age < 86400 {
+                format!("{} {}", age / 3600, tr(ru, "h ago", "ч назад"))
+            } else {
+                format!("{} {}", age / 86400, tr(ru, "days ago", "дн назад"))
+            };
+            let meta = if let Some(app) = entry.app.as_deref() {
+                format!("{elapsed}  ·  {app}")
+            } else {
+                elapsed
+            };
+            data.push((entry.text.clone(), meta));
+        }
+        let count = data.len();
+        unsafe {
+            SendMessageW(self.history_list, LB_RESETCONTENT, 0, 0);
+            for (text, _) in &data {
+                let label = text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(512)
+                    .collect::<String>();
+                SendMessageW(
+                    self.history_list,
+                    LB_ADDSTRING,
+                    0,
+                    wide(&label).as_ptr() as LPARAM,
+                );
+            }
+            if count == 0 {
+                let placeholder = if history.enabled() {
+                    tr(ru, "No matching phrases", "Нет подходящих фраз")
+                } else {
+                    tr(ru, "History is disabled", "История отключена")
+                };
+                SendMessageW(
+                    self.history_list,
+                    LB_ADDSTRING,
+                    0,
+                    wide(placeholder).as_ptr() as LPARAM,
+                );
+            } else {
+                SendMessageW(self.history_list, LB_SETCURSEL, 0, 0);
+            }
+            let status = if !history.enabled() {
+                tr(
+                    ru,
+                    "Enable history and Save to start collecting text.",
+                    "Включите историю и нажмите «Сохранить».",
+                )
+                .to_string()
+            } else {
+                format!(
+                    "{count} {} · {}",
+                    tr(ru, "phrases", "фраз"),
+                    tr(ru, "local only", "только локально")
+                )
+            };
+            set(self.history_status, &status);
+            EnableWindow(self.history_copy, i32::from(count > 0));
+            EnableWindow(self.history_last, i32::from(history.recent().is_some()));
+            InvalidateRect(self.history_list, null(), 1);
+        }
+        *self.history_rows.borrow_mut() = data;
+    }
+    fn selected_history(&self) -> Option<String> {
+        let n = unsafe { SendMessageW(self.history_list, LB_GETCURSEL, 0, 0) };
+        if n < 0 {
+            return None;
+        }
+        self.history_rows
+            .borrow()
+            .get(n as usize)
+            .map(|row| row.0.clone())
+    }
+    pub(super) fn selftest_history(&self) -> Result<(), String> {
+        // Only synthetic fixture strings in a unique temporary directory; never load
+        // or modify user history and never exercise the OS clipboard.
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("smart-history-ui-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("fixture.txt");
+        let mut fixture =
+            crate::history::History::open(path, true, 7).map_err(|e| e.to_string())?;
+        let page = self.page.get();
+        self.show_page(2);
+        let result = (|| -> Result<(), String> {
+            fixture
+                .record("Synthetic LMU phrase", Some("notepad.exe"))
+                .map_err(|e| e.to_string())?;
+            fixture
+                .record("Synthetic MOZA phrase", Some("notepad.exe"))
+                .map_err(|e| e.to_string())?;
+            self.populate_history(&fixture, "LMU");
+            unsafe {
+                if SendMessageW(self.history_list, LB_GETCOUNT, 0, 0) != 1
+                    || IsWindowEnabled(self.history_copy) == 0
+                    || IsWindowEnabled(self.history_last) == 0
+                    || self.selected_history().as_deref() != Some("Synthetic LMU phrase")
+                {
+                    return Err("History UI search/selection failed".into());
+                }
+            }
+            fixture.configure(false, 7).map_err(|e| e.to_string())?;
+            self.populate_history(&fixture, "");
+            unsafe {
+                if self.selected_history().is_some()
+                    || IsWindowEnabled(self.history_copy) != 0
+                    || IsWindowEnabled(self.history_last) == 0
+                {
+                    return Err("Disabled History did not hide stored rows".into());
+                }
+            }
+            Ok(())
+        })();
+        let clear_result = fixture.clear().map_err(|e| e.to_string());
+        self.populate_history(&fixture, "");
+        self.show_page(page);
+        let cleanup = std::fs::remove_dir(&dir).map_err(|e| e.to_string());
+        result?;
+        clear_result?;
+        cleanup
+    }
+    pub(super) fn selftest_pages(&self, old: &Settings) -> Result<(), String> {
+        for page in [1, 2, 3, 0] {
+            self.show_page(page);
+            if self.page.get() != page || self.read_settings(old) != *old {
+                return Err("Page navigation lost settings".into());
+            }
+            unsafe {
+                for (i, group) in self.pages.iter().enumerate() {
+                    for &h in group {
+                        if h == self.prompt || h == self.prompt_disabled {
+                            continue;
+                        }
+                        let visible = (GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE) != 0;
+                        if visible != (i == page) {
+                            return Err("Page navigation leaked another page".into());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     unsafe fn label(
         &mut self,
         instance: HINSTANCE,
@@ -682,9 +1243,12 @@ impl Panel {
         h: i32,
     ) {
         let font = match role {
-            LabelRole::Title => self.title_font,
+            LabelRole::Title | LabelRole::SideBrand => self.title_font,
             LabelRole::Section => self.section_font,
-            LabelRole::Version | LabelRole::CardSubtle => self.small_font,
+            LabelRole::Version
+            | LabelRole::CardSubtle
+            | LabelRole::SideSubtle
+            | LabelRole::PageSubtitle => self.small_font,
             _ => self.font,
         };
         let hwnd = child(
@@ -695,7 +1259,11 @@ impl Panel {
     fn status_ready(&self, ready: bool) {
         let ru = self.russian.get();
         self.set_status(if ready {
-            tr(ru, "", "")
+            tr(
+                ru,
+                "Ready · local recognition",
+                "Готово · локальное распознавание",
+            )
         } else {
             tr(
                 ru,
@@ -766,7 +1334,25 @@ impl Panel {
             };
             s.microphone = self.selected_microphone(old.microphone);
             s.russian_ui = combo_get(self.ui, usize::from(old.russian_ui)) == 1;
-            s.toggle = combo_get(self.toggle, usize::from(old.toggle)) == 1;
+            let mode = combo_get(
+                self.toggle,
+                if old.double_tap {
+                    2
+                } else {
+                    usize::from(old.toggle)
+                },
+            )
+            .min(2);
+            s.toggle = mode == 1;
+            s.double_tap = mode == 2;
+            s.history_enabled = checked(self.history_enable);
+            s.history_days = self
+                .history_retention
+                .borrow()
+                .get(combo_get(self.history_days, 2))
+                .copied()
+                .unwrap_or(old.history_days);
+            s.profile_enabled = checked(self.profiles);
             s.always_pill = combo_get(self.pill, usize::from(old.always_pill)) == 1;
             s.show_on_start = checked(self.start);
             s.voice_commands = checked(self.commands);
@@ -794,22 +1380,17 @@ impl Panel {
         });
         unsafe {
             for l in &self.labels {
-                if matches!(l.role, LabelRole::Version) {
-                    set(
-                        l.hwnd,
-                        &format!(
-                            "v1.4.9.0  •  {}",
-                            match s.backend {
-                                0 => "TinyASR · CPU",
-                                2 => "Whisper · Vulkan GPU",
-                                3 => "Whisper · CPU",
-                                _ => "Whisper · Auto",
-                            }
-                        ),
-                    );
-                } else {
-                    set(l.hwnd, tr(ru, l.en, l.ru));
-                }
+                set(l.hwnd, tr(ru, l.en, l.ru));
+            }
+            for (i, h) in self.nav.iter().enumerate() {
+                set(
+                    *h,
+                    if ru {
+                        ["Основное", "Вставка текста", "История", "Лаборатория"][i]
+                    } else {
+                        ["General", "Output", "History", "Labs"][i]
+                    },
+                );
             }
             for (i, h) in self.presets.iter().enumerate() {
                 let name = if i == 5 {
@@ -832,9 +1413,21 @@ impl Panel {
                         "Toggle — press once to start, again to stop",
                         "Переключение — первое нажатие, второе (стоп)",
                     ),
+                    tr(
+                        ru,
+                        "Double tap — two taps to start/stop",
+                        "Двойное нажатие — дважды для старта / стопа",
+                    ),
                 ],
             );
-            combo_select(self.toggle, usize::from(s.toggle));
+            combo_select(
+                self.toggle,
+                if s.double_tap {
+                    2
+                } else {
+                    usize::from(s.toggle)
+                },
+            );
             combo_items(
                 self.pill,
                 &[
@@ -913,6 +1506,67 @@ impl Panel {
                 ),
             );
             check(self.commands, s.voice_commands);
+            set(
+                self.profiles,
+                tr(
+                    ru,
+                    "Enable local application profiles",
+                    "Включить локальные профили приложений",
+                ),
+            );
+            check(self.profiles, s.profile_enabled);
+            set(
+                self.history_enable,
+                tr(
+                    ru,
+                    "Keep recognized text history on this device",
+                    "Сохранять историю распознанного текста на устройстве",
+                ),
+            );
+            check(self.history_enable, s.history_enabled);
+            let mut days = vec![1, 3, 7, 14, 30, 60, 90];
+            if !days.contains(&s.history_days) {
+                days.push(s.history_days);
+                days.sort_unstable();
+            }
+            let names = days
+                .iter()
+                .map(|d| format!("{d} {}", tr(ru, "days", "дн.")))
+                .collect::<Vec<_>>();
+            combo_items(
+                self.history_days,
+                &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            combo_select(
+                self.history_days,
+                days.iter().position(|v| *v == s.history_days).unwrap_or(2),
+            );
+            *self.history_retention.borrow_mut() = days;
+            SendMessageW(
+                self.history_search,
+                0x1501,
+                0,
+                wide(tr(ru, "Search phrases", "Поиск по истории")).as_ptr() as LPARAM,
+            );
+            set(self.history_copy, tr(ru, "Copy selected", "Копировать"));
+            set(
+                self.history_last,
+                tr(ru, "Copy last", "Копировать последнюю"),
+            );
+            set(
+                self.profile_edit,
+                tr(ru, "Edit profiles…", "Изменить профили…"),
+            );
+            set(self.history_refresh, tr(ru, "Refresh", "Обновить"));
+            set(self.history_clear, tr(ru, "Clear history…", "Очистить…"));
+            set(
+                self.history_status,
+                tr(
+                    ru,
+                    "Local text only — no audio files.",
+                    "Только локальный текст, без аудиофайлов.",
+                ),
+            );
             set(self.prompt, &s.prompt);
             set(
                 self.prompt_disabled,
@@ -985,7 +1639,7 @@ impl Panel {
             for (h, en, russian) in [
                 (self.apply, "Save", "Сохранить"),
                 (self.install, "Install model", "Установить модель"),
-                (self.mic_refresh, "R", "R"),
+                (self.mic_refresh, "Refresh", "Обновить"),
                 (self.mic_test, "Test", "Проверить"),
                 (self.hide, "Cancel", "Отмена"),
                 (self.exit, "Uninstall application…", "Удалить приложение..."),
@@ -1006,7 +1660,10 @@ impl Panel {
                 self.capture,
                 &preset_name(self.hotkey_selection.get(), self.binding.get(), ru),
             );
-            set(self.capture_hint, "");
+            set(
+                self.capture_hint,
+                tr(ru, "Click to change", "Нажмите для замены"),
+            );
             InvalidateRect(self.capture, null(), 1);
             for h in self.presets {
                 InvalidateRect(h, null(), 1);
@@ -1037,11 +1694,19 @@ impl Panel {
             EnableWindow(self.prompt, i32::from(whisper));
             ShowWindow(
                 self.prompt_disabled,
-                if whisper { SW_HIDE } else { SW_SHOWNOACTIVATE },
+                if !whisper && self.page.get() == 0 {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
             );
             ShowWindow(
                 self.prompt,
-                if whisper { SW_SHOWNOACTIVATE } else { SW_HIDE },
+                if whisper && self.page.get() == 0 {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
             );
             InvalidateRect(self.hwnd, null(), 0);
             InvalidateRect(self.prompt, null(), 0);
@@ -1297,23 +1962,65 @@ impl Panel {
                         };
                         if cls == "ComboBox" {
                             combo_face(child, dc);
+                        } else if cls == "ListBox" {
+                            let b = CreateSolidBrush(INPUT);
+                            FillRect(dc, &client, b);
+                            DeleteObject(b);
+                            let count = SendMessageW(child, LB_GETCOUNT, 0, 0).max(0) as usize;
+                            let height = sc(50, self.scale).max(1);
+                            for i in 0..count.min((client.bottom / height + 1) as usize) {
+                                let r = RECT {
+                                    left: 0,
+                                    top: i as i32 * height,
+                                    right: client.right,
+                                    bottom: ((i as i32 + 1) * height).min(client.bottom),
+                                };
+                                let item = DrawItem {
+                                    ctl_type: DRAW_LIST,
+                                    ctl_id: id,
+                                    item_id: i as u32,
+                                    item_action: 1,
+                                    item_state: 0,
+                                    hwnd_item: child,
+                                    hdc: dc,
+                                    rc_item: r,
+                                    item_data: 0,
+                                };
+                                draw_control(&item, Some(self));
+                            }
                         } else if cls == "Button" {
                             if style & 0xf == BS_AUTOCHECKBOX as u32 {
                                 checkbox_face(child, dc);
                             } else {
                                 draw_control(&item, Some(self));
                             }
-                        } else if child == self.prompt {
+                        } else if child == self.prompt || child == self.history_search {
                             let b = CreateSolidBrush(INPUT);
                             FillRect(dc, &client, b);
                             DeleteObject(b);
                             let val = window_text(child);
+                            let hint = val.is_empty();
+                            let val = if hint {
+                                if child == self.history_search {
+                                    tr(self.russian.get(), "Search phrases", "Поиск по истории")
+                                        .to_string()
+                                } else {
+                                    tr(
+                                        self.russian.get(),
+                                        "Optional: names, terms, nicknames",
+                                        "Необязательно: имена, термины, ники",
+                                    )
+                                    .to_string()
+                                }
+                            } else {
+                                val
+                            };
                             text_in(
                                 dc,
                                 &val,
                                 client,
                                 font,
-                                TEXT,
+                                if hint { SUBTLE } else { TEXT },
                                 DT_LEFT
                                     | DT_VCENTER
                                     | DT_SINGLELINE
@@ -1325,9 +2032,12 @@ impl Panel {
                         } else {
                             let role = self.labels.iter().find(|l| l.hwnd == child).map(|l| l.role);
                             let color = match role {
-                                Some(LabelRole::Title) => 0xfcfaf8,
-                                Some(LabelRole::Version) | Some(LabelRole::CardSubtle) => SUBTLE,
-                                Some(LabelRole::Section) => SECTION,
+                                Some(LabelRole::Title) => TEXT,
+                                Some(LabelRole::Version)
+                                | Some(LabelRole::SideSubtle)
+                                | Some(LabelRole::PageSubtitle)
+                                | Some(LabelRole::CardSubtle) => SUBTLE,
+                                Some(LabelRole::Section) | Some(LabelRole::SideBrand) => SECTION,
                                 _ => MUTED,
                             };
                             // Static native labels align their text at the top, like Qt's compact rows.
@@ -1390,6 +2100,7 @@ impl Drop for Panel {
         unsafe {
             for o in [
                 self.bg_brush,
+                self.side_brush,
                 self.card_brush,
                 self.input_brush,
                 self.font,
@@ -1583,9 +2294,9 @@ unsafe fn combo_face(h: HWND, dc: HDC) {
     DeleteObject(back);
     let enabled = IsWindowEnabled(h) != 0;
     let border = if GetFocus() == h && enabled {
-        0x7f7777
+        0x707f48
     } else {
-        0x403b3b
+        OUTLINE
     };
     rounded(dc, r, INPUT, border, sc(12, scale));
     let n = SendMessageW(h, CB_GETCURSEL, 0, 0);
@@ -1700,6 +2411,20 @@ unsafe fn checkbox_face(h: HWND, dc: HDC) {
         if on { SECTION } else { 0x695547 },
         sc(8, scale),
     );
+    if on {
+        let pen = CreatePen(PS_SOLID, sc(2, scale).max(1), INPUT);
+        let old = SelectObject(dc, pen);
+        MoveToEx(
+            dc,
+            boxr.left + sc(5, scale),
+            boxr.top + sc(10, scale),
+            std::ptr::null_mut(),
+        );
+        LineTo(dc, boxr.left + sc(8, scale), boxr.top + sc(13, scale));
+        LineTo(dc, boxr.left + sc(14, scale), boxr.top + sc(6, scale));
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
     r.left = size + sc(8, scale);
     let font = SendMessageW(h, WM_GETFONT, 0, 0) as HFONT;
     text_in(
@@ -1756,16 +2481,46 @@ unsafe fn paint_background(hwnd: HWND, dc: HDC, p: Option<&Panel>) {
     let back = CreateSolidBrush(BG);
     FillRect(dc, &r, back);
     DeleteObject(back);
-    let s = p.map(|p| p.scale).unwrap_or(1.0);
-    for (x, y, w, h) in [
-        (18, 84, 513, 174),
-        (18, 300, 513, 99),
-        (18, 441, 513, 232),
-        (18, 715, 513, 171),
-    ] {
-        rounded(dc, rect(x, y, w, h, s), CARD, OUTLINE, sc(20, s));
+    let scale = p.map(|p| p.scale).unwrap_or(1.0);
+    let side = CreateSolidBrush(SIDEBAR);
+    FillRect(dc, &rect(0, 0, 195, 720, scale), side);
+    DeleteObject(side);
+    let line = CreateSolidBrush(OUTLINE);
+    FillRect(dc, &rect(194, 0, 1, 720, scale), line);
+    FillRect(dc, &rect(218, 664, 638, 1, scale), line);
+    DeleteObject(line);
+    let cards: &[(i32, i32, i32, i32)] = match p.map(|p| p.page.get()).unwrap_or_default() {
+        0 => &[
+            (218, 88, 638, 188),
+            (218, 288, 638, 112),
+            (218, 412, 638, 239),
+        ],
+        1 => &[(218, 88, 638, 257), (218, 359, 638, 292)],
+        2 => &[(218, 88, 638, 142), (218, 242, 638, 409)],
+        _ => &[(218, 88, 638, 186), (218, 320, 638, 331)],
+    };
+    for &(x, y, w, h) in cards {
+        rounded(dc, rect(x, y, w, h, scale), CARD, OUTLINE, sc(20, scale));
     }
-    rounded(dc, rect(156, 583, 360, 34, s), INPUT, 0x403b3b, sc(12, s));
+    let page = p.map(|p| p.page.get()).unwrap_or_default();
+    if page == 0 {
+        rounded(
+            dc,
+            rect(420, 565, 420, 34, scale),
+            INPUT,
+            OUTLINE,
+            sc(12, scale),
+        );
+    }
+    if page == 2 {
+        rounded(
+            dc,
+            rect(234, 284, 606, 34, scale),
+            INPUT,
+            OUTLINE,
+            sc(12, scale),
+        );
+    }
 }
 unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
     let s = p.map(|p| p.scale).unwrap_or(1.0);
@@ -1773,14 +2528,21 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
     if d.ctl_type == DRAW_BUTTON {
         let r = d.rc_item;
         let active = p.is_some_and(|p| d.ctl_id as usize == CAPTURE && p.capture_active());
-        let (bg, border) = if active {
+        let nav_id = d.ctl_id as usize;
+        let nav = (NAV_FIRST..NAV_FIRST + 4).contains(&nav_id);
+        let nav_selected = nav && p.is_some_and(|p| p.page.get() == nav_id - NAV_FIRST);
+        let (bg, border) = if nav_selected {
+            (NAV_ACTIVE, 0x707f48)
+        } else if nav {
+            (SIDEBAR, SIDEBAR)
+        } else if active {
             (BTN_ACTIVE, 0x4444ef)
         } else if d.ctl_id as usize == APPLY {
-            (BTN_PRIMARY, 0x7f7777)
+            (BTN_PRIMARY, BTN_PRIMARY)
         } else if d.ctl_id as usize == UNINSTALL {
             (0x1a162a, 0x1d1d7f)
         } else if d.item_state & DRAW_SELECTED != 0 {
-            (BTN_FOCUS, 0x7f7777)
+            (BTN_FOCUS, 0x707f48)
         } else {
             (BTN, 0x433e3e)
         };
@@ -1798,25 +2560,103 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
                 s,
             ),
         );
-        let color = if d.item_state & DRAW_DISABLED != 0 {
+        let color = if d.ctl_id as usize == APPLY {
+            INPUT
+        } else if nav_selected {
+            SECTION
+        } else if d.item_state & DRAW_DISABLED != 0 {
             SUBTLE
         } else if d.ctl_id as usize == UNINSTALL {
             0xa5a5fc
         } else {
             TEXT
         };
+        let mut labelr = r;
+        if nav {
+            labelr.left += sc(14, s);
+            if nav_selected {
+                rounded(
+                    d.hdc,
+                    RECT {
+                        left: r.left + sc(3, s),
+                        top: r.top + sc(10, s),
+                        right: r.left + sc(6, s),
+                        bottom: r.bottom - sc(10, s),
+                    },
+                    SECTION,
+                    SECTION,
+                    sc(3, s),
+                );
+            }
+        }
         text_in(
             d.hdc,
             &window_text(d.hwnd_item),
-            r,
+            labelr,
             font,
             color,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            (if nav { DT_LEFT } else { DT_CENTER })
+                | DT_VCENTER
+                | DT_SINGLELINE
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX,
         );
         if d.item_state & DRAW_FOCUS != 0 {
             let mut f = r;
             InflateRect(&mut f, -3, -3);
             DrawFocusRect(d.hdc, &f);
+        }
+    } else if d.ctl_type == DRAW_LIST {
+        let r = d.rc_item;
+        let selected = d.item_state & DRAW_SELECTED != 0;
+        let b = CreateSolidBrush(if selected { NAV_ACTIVE } else { INPUT });
+        FillRect(d.hdc, &r, b);
+        DeleteObject(b);
+        if let Some(p) = p {
+            let rows = p.history_rows.borrow();
+            if let Some((phrase, meta)) = rows.get(d.item_id as usize) {
+                let mut top = r;
+                top.left += sc(12, s);
+                top.right -= sc(10, s);
+                top.top += sc(4, s);
+                top.bottom = top.top + sc(18, s);
+                text_in(
+                    d.hdc,
+                    meta,
+                    top,
+                    p.small_font,
+                    SUBTLE,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+                let mut bottom = r;
+                bottom.left = top.left;
+                bottom.right = top.right;
+                bottom.top = top.bottom;
+                bottom.bottom -= sc(4, s);
+                let phrase = phrase
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>();
+                text_in(
+                    d.hdc,
+                    &phrase,
+                    bottom,
+                    p.font,
+                    TEXT,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+            } else {
+                let mut r = r;
+                r.left += sc(12, s);
+                text_in(
+                    d.hdc,
+                    tr(p.russian.get(), "No saved phrases", "Нет сохранённых фраз"),
+                    r,
+                    p.font,
+                    SUBTLE,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
         }
     } else if d.ctl_type == DRAW_COMBO {
         let selected = d.item_state & DRAW_SELECTED != 0;
@@ -1855,7 +2695,7 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
     } else if d.ctl_type == DRAW_STATIC {
         if let Some(p) = p.filter(|p| d.hwnd_item == p.prompt_disabled) {
             let mut r = d.rc_item;
-            rounded(d.hdc, r, INPUT, 0x403b3b, sc(12, s));
+            rounded(d.hdc, r, INPUT, OUTLINE, sc(12, s));
             r.left += sc(12, s);
             text_in(
                 d.hdc,
@@ -1868,7 +2708,7 @@ unsafe fn draw_control(d: &DrawItem, p: Option<&Panel>) {
             let _ = p;
         } else if let Some(p) = p.filter(|p| d.hwnd_item == p.mic_level) {
             let mut r = d.rc_item;
-            rounded(d.hdc, r, INPUT, 0x403b3b, sc(10, s));
+            rounded(d.hdc, r, INPUT, OUTLINE, sc(10, s));
             InflateRect(&mut r, -2, -2);
             let v = p.mic_value.get();
             let mut bar = r;
@@ -2025,6 +2865,82 @@ unsafe fn show_more(hwnd: HWND, overlay: HWND, p: &Panel, state: &mut State) {
     }
     let _ = overlay;
 }
+fn copy_phrase(hwnd: HWND, phrase: &str) -> Result<(), String> {
+    if phrase.is_empty() {
+        return Err("No phrase available".into());
+    }
+    unsafe {
+        let units = wide(phrase);
+        let len = units.len() * 2;
+        let mem = GlobalAlloc(GMEM_MOVEABLE, len);
+        if mem.is_null() {
+            return Err("Clipboard allocation failed".into());
+        }
+        let ptr = GlobalLock(mem);
+        if ptr.is_null() {
+            GlobalFree(mem);
+            return Err("Clipboard allocation lock failed".into());
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr().cast::<u8>(), ptr.cast::<u8>(), len);
+        GlobalUnlock(mem);
+        if OpenClipboard(hwnd) == 0 {
+            GlobalFree(mem);
+            return Err("Clipboard is busy".into());
+        }
+        let result = EmptyClipboard() != 0 && SetClipboardData(13, mem as isize) != 0;
+        CloseClipboard();
+        if result {
+            Ok(())
+        } else {
+            GlobalFree(mem);
+            Err("Could not copy phrase".into())
+        }
+    }
+}
+fn edit_profiles(hwnd: HWND, state: &State) -> Result<(), String> {
+    use std::io::Write;
+    let base = state
+        .settings_path
+        .parent()
+        .ok_or("Missing settings directory")?;
+    std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    let path = base.join("profiles.txt");
+    match std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+    {
+        Ok(mut f) => f
+            .write_all(
+                b"# SMART local profiles; remove # to enable a sample rule.
+# [global]
+# lmu => LMU
+# gt 3 => GT3
+# moza => MOZA
+# [notepad.exe]
+# words => replacement
+",
+            )
+            .map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let path = path.to_string_lossy();
+    unsafe {
+        if ShellExecuteW(
+            hwnd,
+            wide("open").as_ptr(),
+            wide(&path).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        ) <= 32
+        {
+            return Err("Could not open profiles.txt".into());
+        }
+    }
+    Ok(())
+}
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     let overlay = GetPropW(hwnd, wide("SMARTOverlay").as_ptr());
@@ -2047,6 +2963,10 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_MEASUREITEM if lp != 0 => {
             let m = &mut *(lp as *mut MeasureItem);
+            if m.ctl_type == DRAW_LIST {
+                m.item_height = sc(50, panel.map(|p| p.scale).unwrap_or(1.0)) as u32;
+                return 1;
+            }
             if m.ctl_type == DRAW_COMBO {
                 m.item_height = sc(25, panel.map(|p| p.scale).unwrap_or(1.)) as u32;
                 return 1;
@@ -2063,7 +2983,9 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 let role = p.labels.iter().find(|l| l.hwnd == h).map(|l| l.role);
                 let (color, bg, brush) = if h == p.status {
                     (SUBTLE, BG, p.bg_brush)
-                } else if h == p.prompt {
+                } else if h == p.history_status {
+                    (SUBTLE, CARD, p.card_brush)
+                } else if h == p.prompt || h == p.history_search {
                     (TEXT, INPUT, p.input_brush)
                 } else if h == p.prompt_disabled {
                     (SUBTLE, INPUT, p.input_brush)
@@ -2072,8 +2994,12 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 } else {
                     match role {
                         Some(LabelRole::Title) => (TEXT, BG, p.bg_brush),
-                        Some(LabelRole::Version) => (SUBTLE, BG, p.bg_brush),
-                        Some(LabelRole::Section) => (SECTION, BG, p.bg_brush),
+                        Some(LabelRole::Version) | Some(LabelRole::SideSubtle) => {
+                            (SUBTLE, SIDEBAR, p.side_brush)
+                        }
+                        Some(LabelRole::SideBrand) => (SECTION, SIDEBAR, p.side_brush),
+                        Some(LabelRole::PageSubtitle) => (SUBTLE, BG, p.bg_brush),
+                        Some(LabelRole::Section) => (SECTION, CARD, p.card_brush),
                         Some(LabelRole::CardSubtle) => (SUBTLE, CARD, p.card_brush),
                         _ => (MUTED, CARD, p.card_brush),
                     }
@@ -2101,6 +3027,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_COMMAND if !ptr.is_null() => {
             let id = wp & 0xffff;
             let notification = (wp >> 16) & 0xffff;
+            if id == HISTORY_SEARCH && notification == 0x0300 {
+                // EN_CHANGE
+                if let Some(p) = panel {
+                    p.refresh_history(&(*ptr).history);
+                }
+                return 0;
+            }
             if id == MODEL && notification == CBN_SELCHANGE as usize {
                 if let Some(p) = panel {
                     p.select_model();
@@ -2110,6 +3043,15 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if notification != BN_CLICKED as usize {
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
+            if (NAV_FIRST..NAV_FIRST + 4).contains(&id) {
+                if let Some(p) = panel {
+                    p.show_page(id - NAV_FIRST);
+                    if p.history_visible() {
+                        p.refresh_history(&(*ptr).history);
+                    }
+                }
+                return 0;
+            }
             if (PRESET_FIRST..PRESET_FIRST + 6).contains(&id) {
                 if let Some(p) = panel {
                     p.set_preset(id - PRESET_FIRST);
@@ -2117,6 +3059,69 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 return 0;
             }
             match id {
+                HISTORY_REFRESH => {
+                    if let Some(p) = panel {
+                        p.refresh_history(&(*ptr).history);
+                    }
+                }
+                HISTORY_COPY | HISTORY_LAST => {
+                    if let Some(p) = panel {
+                        let text = if id == HISTORY_LAST {
+                            (*ptr).history.recent().map(str::to_string)
+                        } else {
+                            p.selected_history()
+                        };
+                        if let Some(text) = text {
+                            let result = copy_phrase(hwnd, &text);
+                            let ru = p.russian.get();
+                            set(
+                                p.history_status,
+                                &match result {
+                                    Ok(()) => {
+                                        tr(ru, "Copied to clipboard", "Скопировано в буфер обмена")
+                                            .into()
+                                    }
+                                    Err(e) => e,
+                                },
+                            );
+                        }
+                    }
+                }
+                HISTORY_CLEAR => {
+                    if let Some(p) = panel {
+                        let ru = p.russian.get();
+                        if MessageBoxW(
+                            hwnd,
+                            wide(tr(
+                                ru,
+                                "Permanently clear saved phrases and the last phrase?",
+                                "Удалить сохранённую историю и последнюю фразу?",
+                            ))
+                            .as_ptr(),
+                            wide("SMART").as_ptr(),
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                        ) == IDYES
+                        {
+                            match (*ptr).history.clear() {
+                                Ok(()) => {
+                                    p.refresh_history(&(*ptr).history);
+                                    set(
+                                        p.history_status,
+                                        tr(ru, "History cleared", "История очищена"),
+                                    );
+                                }
+                                Err(e) => set(p.history_status, &e.to_string()),
+                            }
+                        }
+                    }
+                }
+                EDIT_PROFILES => {
+                    if let Some(p) = panel {
+                        if let Err(e) = edit_profiles(hwnd, &*ptr) {
+                            p.set_status(&e);
+                        }
+                    }
+                }
                 CAPTURE => {
                     if let Some(p) = panel {
                         p.begin_capture();

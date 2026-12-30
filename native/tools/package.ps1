@@ -1,16 +1,19 @@
 [CmdletBinding()]
 param(
     [string]$Native = (Split-Path -Parent $PSScriptRoot),
-    [string]$Version = '1.4.9.0',
+    [string]$Version = '1.5.0.0',
     [string]$Iscc = '',
-    [switch]$PortableOnly
+    [switch]$PortableOnly,
+    [switch]$Development
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Version must be numeric major.minor.patch.revision.' }
+if ($Development -and (!$PortableOnly -or $Version -ne '1.5.0.0')) {throw 'Development packages are portable-only, version 1.5.0.0.'}
 $Native = (Resolve-Path -LiteralPath $Native).Path
 $root = Join-Path $Native 'target'
 $stage = Join-Path $root "portable-$([Guid]::NewGuid().ToString('N'))"
-$zip = Join-Path $root "SMART-$Version-rust-win-x64.zip"
+$variant = if ($Development) {'dev'} else {'rust'}
+$zip = Join-Path $root "SMART-$Version-$variant-win-x64.zip"
 $installer = Join-Path $root "SMART-$Version-rust-setup-win-x64.exe"
 New-Item -ItemType Directory -Force "$stage\tinyasr_runtime","$stage\tools","$stage\licenses" | Out-Null
 $required = [ordered]@{
@@ -67,7 +70,7 @@ $metadataJson = & cargo metadata --manifest-path "$Native\Cargo.toml" --locked -
 if ($LASTEXITCODE) {throw 'Cannot resolve Cargo dependency notices.'}
 $metadata = ($metadataJson -join [Environment]::NewLine) | ConvertFrom-Json
 $versionParts = $Version.Split('.')
-$expectedCargo = "$($versionParts[0]).$($versionParts[1]).$($versionParts[2])+rust.$($versionParts[3])"
+$expectedCargo = "$($versionParts[0]).$($versionParts[1]).$($versionParts[2])+${variant}.$($versionParts[3])"
 $ownPackage = $metadata.packages | Where-Object {$_.name -eq 'smart-govorilka' -and !$_.source} | Select-Object -First 1
 if (!$ownPackage -or $ownPackage.version -ne $expectedCargo) {throw "Cargo package version must be $expectedCargo"}
 $resolved = @($metadata.resolve.nodes | ForEach-Object {$_.id})
@@ -117,7 +120,8 @@ if ((Get-PeSubsystem "$stage\SMART-cli.exe") -ne 3) {throw 'SMART-cli.exe is not
 # Do not launch the GUI or access microphone on the build host.
 $cliHelp = & "$stage\SMART-cli.exe" --help
 if ($LASTEXITCODE) {throw 'SMART native CLI entry-point test failed'}
-if (($cliHelp -join ' ') -notmatch [regex]::Escape($Version)) {throw "CLI help does not report release version $Version"}
+$expectedHelp = if ($Development) {'SMART 1.5.0 DEV'} else {$Version}
+if (($cliHelp -join ' ') -notmatch [regex]::Escape($expectedHelp)) {throw "CLI help does not report version $expectedHelp"}
 $cliHelp | Write-Output
 if ((Get-FileHash "$stage\SMART.exe").Hash -eq (Get-FileHash "$stage\SMART-cli.exe").Hash) {throw 'GUI and CLI binaries must be separate.'}
 & "$stage\tinyasr_runtime\smart_tinyasr.exe" --version
@@ -142,5 +146,5 @@ $checksums = @($artifacts | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([IO.Path]::GetFileName($_))"
 })
-$checksums | Set-Content -LiteralPath (Join-Path $root "SMART-$Version-rust-SHA256SUMS.txt") -Encoding ASCII
+$checksums | Set-Content -LiteralPath (Join-Path $root "SMART-$Version-$variant-SHA256SUMS.txt") -Encoding ASCII
 $checksums | Write-Output

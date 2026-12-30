@@ -5,7 +5,7 @@
   #error OutputDir required (set by package.ps1)
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.4.9.0"
+  #define AppVersion "1.5.0.0"
 #endif
 
 [Setup]
@@ -14,8 +14,8 @@
 AppId={{23F788AD-CF93-42C5-929D-1C970CDDA442}
 AppName=SMART ymnaya govorilka (Rust)
 AppVersion={#AppVersion}
-AppVerName=SMART ymnaya govorilka (Rust) {#AppVersion} PHOENIX
-UninstallDisplayName=SMART ymnaya govorilka (Rust) {#AppVersion} PHOENIX
+AppVerName=SMART ymnaya govorilka (Rust) {#AppVersion}
+UninstallDisplayName=SMART ymnaya govorilka (Rust) {#AppVersion}
 AppPublisher=Kaban6754
 AppPublisherURL=https://github.com/Kaban6754/SMART-ymnaya-govorilka
 AppSupportURL=https://github.com/Kaban6754/SMART-ymnaya-govorilka/issues
@@ -37,7 +37,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 VersionInfoVersion={#AppVersion}
-VersionInfoDescription=SMART ymnaya govorilka Rust PHOENIX installer
+VersionInfoDescription=SMART ymnaya govorilka Rust 1.5 installer
 ; Bundles three verified default TinyASR model files; no Whisper weights or auto-run.
 ; Inno only uninstalls files installed by this script: downloaded models,
 ; configuration and other personal data are left intact. Bundled official model
