@@ -1,18 +1,17 @@
-﻿; VoiceType — Inno Setup 6 Multilingual Windows Installer Script
+﻿; VoiceType — Inno Setup 6 Windows Installer Script
 ; Features:
-;  - 16 installer languages (auto-detects Windows language, English fallback)
 ;  - Folder selection (no admin required by default)
 ;  - Auto-detection of NVIDIA GPU + user choice: NVIDIA GPU (CUDA) vs CPU
 ;  - Desktop shortcut & Windows Startup options
-;  - Silent auto-update relaunch & full clean uninstaller
+;  - Full clean uninstaller (removes models, CUDA libs, config, logs, shortcuts)
 
-#define MyAppName "VoiceType"
-#define MyAppVersion "1.3.1"
-#define MyAppPublisher "VoiceType"
-#define MyAppExeName "VoiceType.exe"
+#define MyAppName "SMART ymnaya govorilka"
+#define MyAppVersion "1.2.2"
+#define MyAppPublisher "SMART ymnaya govorilka (based on Fobrog/VoiceType)"
+#define MyAppExeName "SMARTYmnayaGovorilka.exe"
 
 [Setup]
-AppId={{8D6E4A1C-4B2F-4E91-9A7B-2C9F5B3D1E80}
+AppId={{6076C465-EFE5-4D68-953F-51FA3E23BF85}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -22,10 +21,10 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\setup
-OutputBaseFilename=VoiceType_Setup
+OutputBaseFilename=SMARTYmnayaGovorilka_Setup
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-UninstallDisplayName={#MyAppName}
+UninstallDisplayName={#MyAppName} — голосовой ввод текста
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -33,206 +32,30 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
 RestartApplications=yes
-ShowLanguageDialog=auto
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
-Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
-Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
-Name: "german"; MessagesFile: "compiler:Languages\German.isl"
-Name: "french"; MessagesFile: "compiler:Languages\French.isl"
-Name: "portuguese"; MessagesFile: "compiler:Languages\Portuguese.isl"
-Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
-Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
-Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
-Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
-Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
-Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
-Name: "czech"; MessagesFile: "compiler:Languages\Czech.isl"
-Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
-
-[CustomMessages]
-; --- Default (English, also fallback for languages without custom overrides) ---
-DesktopIcon=Create a desktop shortcut
-AutostartTask=Launch VoiceType automatically with Windows
-AdditionalTasks=Additional options:
-LaunchNow=Launch VoiceType now
-UninstallApp=Uninstall VoiceType
-HwPageTitle=Speech recognition mode
-HwPageSub=Choose how the local Whisper model will run on this computer.
-DetectNvidia=NVIDIA GPU detected — GPU mode is recommended (faster and more accurate).
-DetectCpu=No NVIDIA GPU detected — CPU mode is recommended (works on any PC).
-RadioNvidia=NVIDIA GPU (CUDA) — maximum speed and accuracy
-RadioNvidiaDesc=On first launch, CUDA libraries (~1.2 GB) and the large-v3-turbo model (~1.5 GB) will be downloaded automatically into the app folder.
-RadioCpu=No NVIDIA / laptop (CPU) — lightweight mode
-RadioCpuDesc=Runs on any processor without CUDA. On first launch, the compact small model (~500 MB) will be downloaded into the app folder.
-UninstallModelsPrompt=Also remove downloaded Whisper models and CUDA libraries (to free disk space completely)?
-
-; --- Russian ---
-russian.DesktopIcon=Создать ярлык на рабочем столе
-russian.AutostartTask=Запускать VoiceType автоматически вместе с Windows
-russian.AdditionalTasks=Дополнительные задачи:
-russian.LaunchNow=Запустить VoiceType сейчас
-russian.UninstallApp=Удалить VoiceType
-russian.HwPageTitle=Режим распознавания речи
-russian.HwPageSub=Выберите, на чём будет работать нейросеть Whisper на этом компьютере.
-russian.DetectNvidia=Обнаружена видеокарта NVIDIA — рекомендуем режим GPU (быстрее и точнее).
-russian.DetectCpu=Видеокарта NVIDIA не обнаружена — рекомендуем режим CPU (работает на любом ПК).
-russian.RadioNvidia=Видеокарта NVIDIA (GPU CUDA) — максимальная скорость и точность
-russian.RadioNvidiaDesc=При первом запуске автоматически скачаются библиотеки CUDA (~1.2 ГБ) и модель large-v3-turbo (~1.5 ГБ) прямо в папку программы.
-russian.RadioCpu=Без NVIDIA / ноутбук (процессор CPU) — лёгкий режим
-russian.RadioCpuDesc=Работает на любом процессоре без CUDA. При первом запуске скачается компактная модель small (~500 МБ) прямо в папку программы.
-russian.UninstallModelsPrompt=Удалить также скачанные модели Whisper и библиотеки CUDA (чтобы полностью освободить место на диске)?
-
-; --- Ukrainian ---
-ukrainian.DesktopIcon=Створити ярлик на робочому столі
-ukrainian.AutostartTask=Запускати VoiceType автоматично разом із Windows
-ukrainian.AdditionalTasks=Додаткові завдання:
-ukrainian.LaunchNow=Запустити VoiceType зараз
-ukrainian.UninstallApp=Видалити VoiceType
-ukrainian.HwPageTitle=Режим розпізнавання мовлення
-ukrainian.HwPageSub=Оберіть, на чому працюватиме нейромережа Whisper на цьому комп'ютері.
-ukrainian.DetectNvidia=Виявлено відеокарту NVIDIA — рекомендуємо режим GPU (швидше й точніше).
-ukrainian.DetectCpu=Відеокарту NVIDIA не виявлено — рекомендуємо режим CPU (працює на будь-якому ПК).
-ukrainian.RadioNvidia=Відеокарта NVIDIA (GPU CUDA) — максимальна швидкість і точність
-ukrainian.RadioNvidiaDesc=Під час першого запуску автоматично завантажаться бібліотеки CUDA (~1.2 ГБ) і модель large-v3-turbo (~1.5 ГБ) прямо в папку програми.
-ukrainian.RadioCpu=Без NVIDIA / ноутбук (процесор CPU) — легкий режим
-ukrainian.RadioCpuDesc=Працює на будь-якому процесорі без CUDA. Під час першого запуску завантажиться компактна модель small (~500 МБ) прямо в папку програми.
-ukrainian.UninstallModelsPrompt=Видалити також завантажені моделі Whisper і бібліотеки CUDA (щоб повністю звільнити місце на диску)?
-
-; --- Spanish ---
-spanish.DesktopIcon=Crear un acceso directo en el escritorio
-spanish.AutostartTask=Iniciar VoiceType automáticamente con Windows
-spanish.AdditionalTasks=Opciones adicionales:
-spanish.LaunchNow=Iniciar VoiceType ahora
-spanish.UninstallApp=Desinstalar VoiceType
-spanish.HwPageTitle=Modo de reconocimiento de voz
-spanish.HwPageSub=Elige cómo funcionará el modelo local Whisper en este equipo.
-spanish.DetectNvidia=Se detectó una GPU NVIDIA — se recomienda el modo GPU (más rápido y preciso).
-spanish.DetectCpu=No se detectó una GPU NVIDIA — se recomienda el modo CPU (funciona en cualquier PC).
-spanish.RadioNvidia=GPU NVIDIA (CUDA) — máxima velocidad y precisión
-spanish.RadioNvidiaDesc=En el primer inicio se descargarán las bibliotecas CUDA (~1.2 GB) y el modelo large-v3-turbo (~1.5 GB) en la carpeta del programa.
-spanish.RadioCpu=Sin NVIDIA / portátil (CPU) — modo ligero
-spanish.RadioCpuDesc=Funciona en cualquier procesador sin CUDA. En el primer inicio se descargará el modelo compacto small (~500 MB) en la carpeta del programa.
-spanish.UninstallModelsPrompt=¿Eliminar también los modelos Whisper descargados y las bibliotecas CUDA para liberar espacio en disco?
-
-; --- German ---
-german.DesktopIcon=Desktop-Verknüpfung erstellen
-german.AutostartTask=VoiceType automatisch mit Windows starten
-german.AdditionalTasks=Zusätzliche Optionen:
-german.LaunchNow=VoiceType jetzt starten
-german.UninstallApp=VoiceType deinstallieren
-german.HwPageTitle=Spracherkennungsmodus
-german.HwPageSub=Wählen Sie, wie das lokale Whisper-Modell auf diesem PC laufen soll.
-german.DetectNvidia=NVIDIA-GPU erkannt — GPU-Modus wird empfohlen (schneller und genauer).
-german.DetectCpu=Keine NVIDIA-GPU erkannt — CPU-Modus wird empfohlen (läuft auf jedem PC).
-german.RadioNvidia=NVIDIA-GPU (CUDA) — maximale Geschwindigkeit und Genauigkeit
-german.RadioNvidiaDesc=Beim ersten Start werden CUDA-Bibliotheken (~1.2 GB) und das Modell large-v3-turbo (~1.5 GB) automatisch in den Programmordner geladen.
-german.RadioCpu=Ohne NVIDIA / Laptop (CPU) — leichter Modus
-german.RadioCpuDesc=Läuft auf jedem Prozessor ohne CUDA. Beim ersten Start wird das kompakte Modell small (~500 MB) in den Programmordner geladen.
-german.UninstallModelsPrompt=Auch heruntergeladene Whisper-Modelle und CUDA-Bibliotheken entfernen (um Speicherplatz freizugeben)?
-
-; --- French ---
-french.DesktopIcon=Créer un raccourci sur le bureau
-french.AutostartTask=Lancer VoiceType automatiquement avec Windows
-french.AdditionalTasks=Options supplémentaires :
-french.LaunchNow=Lancer VoiceType maintenant
-french.UninstallApp=Désinstaller VoiceType
-french.HwPageTitle=Mode de reconnaissance vocale
-french.HwPageSub=Choisissez comment le modèle local Whisper fonctionnera sur cet ordinateur.
-french.DetectNvidia=GPU NVIDIA détecté — le mode GPU est recommandé (plus rapide et précis).
-french.DetectCpu=Aucun GPU NVIDIA détecté — le mode CPU est recommandé (fonctionne sur tout PC).
-french.RadioNvidia=GPU NVIDIA (CUDA) — vitesse et précision maximales
-french.RadioNvidiaDesc=Au premier lancement, les bibliothèques CUDA (~1.2 Go) et le modèle large-v3-turbo (~1.5 Go) seront téléchargés dans le dossier du programme.
-french.RadioCpu=Sans NVIDIA / portable (CPU) — mode léger
-french.RadioCpuDesc=Fonctionne sur tout processeur sans CUDA. Au premier lancement, le modèle compact small (~500 Mo) sera téléchargé dans le dossier du programme.
-french.UninstallModelsPrompt=Supprimer également les modèles Whisper téléchargés et les bibliothèques CUDA pour libérer l'espace disque ?
-
-; --- Portuguese (PT & BR) ---
-portuguese.DesktopIcon=Criar atalho no ambiente de trabalho
-portuguese.AutostartTask=Iniciar o VoiceType automaticamente com o Windows
-portuguese.AdditionalTasks=Opções adicionais:
-portuguese.LaunchNow=Iniciar o VoiceType agora
-portuguese.UninstallApp=Desinstalar o VoiceType
-portuguese.HwPageTitle=Modo de reconhecimento de voz
-portuguese.HwPageSub=Escolha como o modelo local Whisper irá funcionar neste computador.
-portuguese.DetectNvidia=GPU NVIDIA detetada — recomenda-se o modo GPU (mais rápido e preciso).
-portuguese.DetectCpu=GPU NVIDIA não detetada — recomenda-se o modo CPU (funciona em qualquer PC).
-portuguese.RadioNvidia=GPU NVIDIA (CUDA) — velocidade e precisão máximas
-portuguese.RadioNvidiaDesc=No primeiro arranque, as bibliotecas CUDA (~1.2 GB) e o modelo large-v3-turbo (~1.5 GB) serão transferidos para a pasta da aplicação.
-portuguese.RadioCpu=Sem NVIDIA / portátil (CPU) — modo leve
-portuguese.RadioCpuDesc=Funciona em qualquer processador sem CUDA. No primeiro arranque será transferido o modelo compacto small (~500 MB).
-portuguese.UninstallModelsPrompt=Remover também os modelos Whisper transferidos e bibliotecas CUDA para libertar espaço em disco?
-
-brazilianportuguese.DesktopIcon=Criar atalho na área de trabalho
-brazilianportuguese.AutostartTask=Iniciar o VoiceType automaticamente com o Windows
-brazilianportuguese.AdditionalTasks=Opções adicionais:
-brazilianportuguese.LaunchNow=Iniciar o VoiceType agora
-brazilianportuguese.UninstallApp=Desinstalar o VoiceType
-brazilianportuguese.HwPageTitle=Modo de reconhecimento de voz
-brazilianportuguese.HwPageSub=Escolha como o modelo local Whisper vai rodar neste computador.
-brazilianportuguese.DetectNvidia=GPU NVIDIA detectada — recomendamos o modo GPU (mais rápido e preciso).
-brazilianportuguese.DetectCpu=GPU NVIDIA não detectada — recomendamos o modo CPU (funciona em qualquer PC).
-brazilianportuguese.RadioNvidia=GPU NVIDIA (CUDA) — velocidade e precisão máximas
-brazilianportuguese.RadioNvidiaDesc=Na primeira execução, as bibliotecas CUDA (~1.2 GB) e o modelo large-v3-turbo (~1.5 GB) serão baixados para a pasta do programa.
-brazilianportuguese.RadioCpu=Sem NVIDIA / notebook (CPU) — modo leve
-brazilianportuguese.RadioCpuDesc=Funciona em qualquer processador sem CUDA. Na primeira execução será baixado o modelo compacto small (~500 MB).
-brazilianportuguese.UninstallModelsPrompt=Remover também os modelos Whisper baixados e bibliotecas CUDA para liberar espaço em disco?
-
-; --- Turkish ---
-turkish.DesktopIcon=Masaüstü kısayolu oluştur
-turkish.AutostartTask=VoiceType'ı Windows ile otomatik başlat
-turkish.AdditionalTasks=Ek seçenekler:
-turkish.LaunchNow=VoiceType'ı şimdi başlat
-turkish.UninstallApp=VoiceType'ı kaldır
-turkish.HwPageTitle=Konuşma tanıma modu
-turkish.HwPageSub=Yerel Whisper modelinin bu bilgisayarda nasıl çalışacağını seçin.
-turkish.DetectNvidia=NVIDIA GPU algılandı — GPU modu önerilir (daha hızlı ve doğru).
-turkish.DetectCpu=NVIDIA GPU algılanmadı — CPU modu önerilir (her PC'de çalışır).
-turkish.RadioNvidia=NVIDIA GPU (CUDA) — maksimum hız ve doğruluk
-turkish.RadioNvidiaDesc=İlk açılışta CUDA kütüphaneleri (~1.2 GB) ve large-v3-turbo modeli (~1.5 GB) otomatik olarak uygulama klasörüne indirilir.
-turkish.RadioCpu=NVIDIA yok / dizüstü (CPU) — hafif mod
-turkish.RadioCpuDesc=CUDA olmadan her işlemcide çalışır. İlk açılışta kompakt small modeli (~500 MB) uygulama klasörüne indirilir.
-turkish.UninstallModelsPrompt=İndirilen Whisper modelleri ve CUDA kütüphaneleri de silinsin mi (disk alanını tamamen boşaltmak için)?
-
-; --- Japanese ---
-japanese.DesktopIcon=デスクトップにショートカットを作成
-japanese.AutostartTask=Windows 起動時に VoiceType を自動起動する
-japanese.AdditionalTasks=追加オプション:
-japanese.LaunchNow=今すぐ VoiceType を起動
-japanese.UninstallApp=VoiceType をアンインストール
-japanese.HwPageTitle=音声認識モード
-japanese.HwPageSub=この PC でローカル Whisper モデルを実行する方法を選択してください。
-japanese.DetectNvidia=NVIDIA GPU を検出しました — GPU モードを推奨します（高速・高精度）。
-japanese.DetectCpu=NVIDIA GPU が検出されませんでした — CPU モードを推奨します（すべての PC で動作）。
-japanese.RadioNvidia=NVIDIA GPU (CUDA) — 最高速度と最高精度
-japanese.RadioNvidiaDesc=初回起動時に CUDA ライブラリ (~1.2 GB) と large-v3-turbo モデル (~1.5 GB) がアプリフォルダに自動ダウンロードされます。
-japanese.RadioCpu=NVIDIA なし / ノート PC (CPU) — 軽量モード
-japanese.RadioCpuDesc=CUDA なしでどの CPU でも動作します。初回起動時に軽量な small モデル (~500 MB) が自動ダウンロードされます。
-japanese.UninstallModelsPrompt=ダウンロード済みの Whisper モデルと CUDA ライブラリも削除しますか（ディスク容量を完全に解放）？
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:AdditionalTasks}"
-Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: unchecked
+Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные задачи:"
+Name: "autostart"; Description: "Запускать SMART ymnaya govorilka автоматически вместе с Windows"; GroupDescription: "Дополнительные задачи:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VoiceType\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\SMARTYmnayaGovorilka\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
+Name: "{group}\Удалить {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Запустить {#MyAppName} сейчас"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--restarting"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\voicetype.log"
-Type: files; Name: "{app}\voicetype.log.1"
 Type: files; Name: "{app}\config.json"
 Type: files; Name: "{app}\config.tmp"
 
@@ -265,8 +88,8 @@ begin
 
   HardwarePage := CreateCustomPage(
     wpSelectDir,
-    CustomMessage('HwPageTitle'),
-    CustomMessage('HwPageSub')
+    'Режим распознавания речи',
+    'Выберите, на чём будет работать нейросеть Whisper на этом компьютере.'
   );
 
   DetectLabel := TNewStaticText.Create(HardwarePage);
@@ -278,9 +101,9 @@ begin
   DetectLabel.WordWrap := True;
   DetectLabel.Font.Style := [fsBold];
   if HasNvidiaGpu then
-    DetectLabel.Caption := CustomMessage('DetectNvidia')
+    DetectLabel.Caption := 'Обнаружена видеокарта NVIDIA — рекомендуем режим GPU (быстрее и точнее).'
   else
-    DetectLabel.Caption := CustomMessage('DetectCpu');
+    DetectLabel.Caption := 'Видеокарта NVIDIA не обнаружена — рекомендуем режим CPU (работает на любом ПК).';
 
   TopPos := DetectLabel.Top + DetectLabel.Height + 18;
 
@@ -289,7 +112,7 @@ begin
   RadioNvidia.Left := 0;
   RadioNvidia.Top := TopPos;
   RadioNvidia.Width := HardwarePage.SurfaceWidth;
-  RadioNvidia.Caption := CustomMessage('RadioNvidia');
+  RadioNvidia.Caption := 'Видеокарта NVIDIA (GPU CUDA) — максимальная скорость и точность';
   RadioNvidia.Font.Style := [fsBold];
   RadioNvidia.Checked := HasNvidiaGpu;
 
@@ -300,7 +123,7 @@ begin
   RadioNvidiaDesc.Width := HardwarePage.SurfaceWidth - 20;
   RadioNvidiaDesc.AutoSize := True;
   RadioNvidiaDesc.WordWrap := True;
-  RadioNvidiaDesc.Caption := CustomMessage('RadioNvidiaDesc');
+  RadioNvidiaDesc.Caption := 'При первом запуске автоматически скачаются библиотеки CUDA (~1.2 ГБ) и модель large-v3-turbo (~1.5 ГБ) прямо в папку программы.';
 
   TopPos := RadioNvidiaDesc.Top + RadioNvidiaDesc.Height + 18;
 
@@ -309,7 +132,7 @@ begin
   RadioCpu.Left := 0;
   RadioCpu.Top := TopPos;
   RadioCpu.Width := HardwarePage.SurfaceWidth;
-  RadioCpu.Caption := CustomMessage('RadioCpu');
+  RadioCpu.Caption := 'AMD / Intel / CPU — автоматический выбор';
   RadioCpu.Font.Style := [fsBold];
   RadioCpu.Checked := not HasNvidiaGpu;
 
@@ -320,7 +143,7 @@ begin
   RadioCpuDesc.Width := HardwarePage.SurfaceWidth - 20;
   RadioCpuDesc.AutoSize := True;
   RadioCpuDesc.WordWrap := True;
-  RadioCpuDesc.Caption := CustomMessage('RadioCpuDesc');
+  RadioCpuDesc.Caption := 'Vulkan на совместимой видеокарте, CPU при необходимости. При первом запуске скачивается модель small.';
 end;
 
 procedure WriteInitialConfig();
@@ -339,7 +162,7 @@ begin
   end
   else
   begin
-    DeviceVal := 'cpu';
+    DeviceVal := 'auto';
     ModelVal := 'small';
   end;
 
@@ -357,15 +180,13 @@ begin
     '  "model_size": "' + ModelVal + '",' + #13#10 +
     '  "device": "' + DeviceVal + '",' + #13#10 +
     '  "compute_type": "auto",' + #13#10 +
-    '  "language": "auto",' + #13#10 +
-    '  "priority_language": "auto",' + #13#10 +
+    '  "language": "keyboard_layout",' + #13#10 +
     '  "idle_unload_minutes": 5,' + #13#10 +
     '  "sound_effects": true,' + #13#10 +
     '  "auto_enter": false,' + #13#10 +
     '  "restore_clipboard": true,' + #13#10 +
-    '  "ui_language": "auto",' + #13#10 +
     '  "autostart": ' + AutostartVal + ',' + #13#10 +
-    '  "auto_check_updates": true' + #13#10 +
+    '  "auto_check_updates": false' + #13#10 +
     '}' + #13#10;
 
   SaveStringToFile(CfgPath, JsonText, False);
@@ -383,14 +204,14 @@ function InitializeUninstall(): Boolean;
 var
   ResultCode: Integer;
 begin
-  Exec('taskkill.exe', '/F /IM VoiceType.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM SMARTYmnayaGovorilka.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
   Result := True;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  ModelsDir, CudaDir, StartupLnk: String;
+  ModelsDir, CudaDir, VulkanDir, StartupLnk: String;
   ResultCode: Integer;
 begin
   if CurUninstallStep = usPostUninstall then
@@ -401,9 +222,10 @@ begin
 
     ModelsDir := ExpandConstant('{app}\models');
     CudaDir := ExpandConstant('{app}\cuda_libs');
+    VulkanDir := ExpandConstant('{app}\vulkan_runtime');
 
     if MsgBox(
-      CustomMessage('UninstallModelsPrompt'),
+      'Удалить также скачанные модели Whisper и библиотеки CUDA/Vulkan (чтобы полностью освободить место на диске)?',
       mbConfirmation,
       MB_YESNO or MB_DEFBUTTON1
     ) = IDYES then
@@ -412,15 +234,8 @@ begin
         DelTree(ModelsDir, True, True, True);
       if DirExists(CudaDir) then
         DelTree(CudaDir, True, True, True);
-      // Also clean faster-whisper models from HF cache if present
-      Exec(
-        'powershell.exe',
-        '-NoProfile -WindowStyle Hidden -Command "$h = Join-Path $env:USERPROFILE ''.cache\huggingface\hub''; if (Test-Path $h) { Get-ChildItem $h -Directory -Filter ''models--*faster-whisper*'' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }"',
-        '',
-        SW_HIDE,
-        ewWaitUntilTerminated,
-        ResultCode
-      );
+      if DirExists(VulkanDir) then
+        DelTree(VulkanDir, True, True, True);
       RemoveDir(ExpandConstant('{app}'));
     end;
   end;

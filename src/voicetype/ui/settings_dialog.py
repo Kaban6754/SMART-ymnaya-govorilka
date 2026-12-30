@@ -1,4 +1,4 @@
-"""Modern dark-themed multilingual Settings dialog with hotkey capture and live mic tester."""
+"""Modern dark-themed Russian Settings dialog with hotkey capture and live mic tester."""
 
 from __future__ import annotations
 
@@ -27,19 +27,13 @@ from PySide6.QtWidgets import (
 from voicetype import APP_NAME, APP_VERSION
 from voicetype.core.audio import list_input_devices
 from voicetype.config import AppConfig
-from voicetype.i18n import (
-    priority_language_choices,
-    speech_language_choices,
-    t,
-    ui_language_choices,
-)
 from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
 
 DARK_STYLE = """
 QDialog {
-    background-color: #111420;
+    background-color: #141416;
     color: #F1F5F9;
     font-family: 'Segoe UI';
     font-size: 9.5pt;
@@ -53,62 +47,57 @@ QLabel#TitleLabel {
     font-weight: 700;
 }
 QLabel#SectionLabel {
-    color: #818CF8;
+    color: #C4C4C9;
     font-size: 9pt;
     font-weight: 700;
     margin-top: 6px;
 }
 QLabel#SubtleLabel {
-    color: #64748B;
+    color: #96969D;
     font-size: 8.5pt;
 }
 QFrame#Card {
-    background-color: #181C2C;
-    border: 1px solid #262D45;
+    background-color: #202023;
+    border: 1px solid #343438;
     border-radius: 10px;
 }
 QComboBox, QLineEdit {
-    background-color: #0F121D;
+    background-color: #19191B;
     color: #F1F5F9;
-    border: 1px solid #2E3754;
+    border: 1px solid #3B3B40;
     border-radius: 6px;
     padding: 6px 10px;
     min-height: 20px;
 }
 QComboBox:hover, QLineEdit:hover {
-    border-color: #6366F1;
-}
-QComboBox:disabled {
-    background-color: #0B0D15;
-    color: #64748B;
-    border-color: #1E2438;
+    border-color: #77777F;
 }
 QComboBox QAbstractItemView {
-    background-color: #181C2C;
+    background-color: #202023;
     color: #F1F5F9;
-    selection-background-color: #4338CA;
+    selection-background-color: #49494E;
     border: 1px solid #334155;
 }
 QPushButton {
-    background-color: #232942;
+    background-color: #2A2A2E;
     color: #F1F5F9;
-    border: 1px solid #364166;
+    border: 1px solid #3E3E43;
     border-radius: 7px;
     padding: 6px 12px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background-color: #2D3554;
-    border-color: #6366F1;
+    background-color: #39393D;
+    border-color: #77777F;
 }
 QPushButton#PrimaryBtn {
-    background-color: #4F46E5;
-    border-color: #6366F1;
+    background-color: #56565D;
+    border-color: #77777F;
     color: #FFFFFF;
     padding: 8px 20px;
 }
 QPushButton#PrimaryBtn:hover {
-    background-color: #4338CA;
+    background-color: #49494E;
 }
 QPushButton#CaptureActive {
     background-color: #991B1B;
@@ -140,15 +129,15 @@ QCheckBox::indicator {
     height: 17px;
     border-radius: 4px;
     border: 1px solid #475569;
-    background: #0F121D;
+    background: #19191B;
 }
 QCheckBox::indicator:checked {
-    background: #4F46E5;
-    border-color: #818CF8;
+    background: #56565D;
+    border-color: #C4C4C9;
 }
 QProgressBar {
-    background-color: #0F121D;
-    border: 1px solid #2E3754;
+    background-color: #19191B;
+    border: 1px solid #3B3B40;
     border-radius: 5px;
     height: 10px;
     text-align: center;
@@ -159,47 +148,52 @@ QProgressBar::chunk {
 }
 """
 
-def _models_list():
-    return [
-        ("large-v3-turbo", t("model_turbo")),
-        ("medium", t("model_medium")),
-        ("small", t("model_small")),
-        ("base", t("model_base")),
-    ]
+MODELS = [
+    ("large-v3-turbo", "large-v3-turbo — Лучшая точность RU/EN (~1.5 ГБ, реком.)"),
+    ("medium", "medium — Высокая точность (~1.5 ГБ)"),
+    ("small", "small — Быстрая компактная (~500 МБ)"),
+    ("base", "base — Минимальная (~150 МБ)"),
+]
 
+DEVICES = [
+    ("auto", "Авто (CUDA / Vulkan / CPU)"),
+    ("vulkan", "GPU Vulkan (AMD / Intel / NVIDIA)"),
+    ("cuda", "Только GPU (NVIDIA CUDA)"),
+    ("cpu", "Только CPU (процессор)"),
+]
 
-def _devices_list():
-    return [
-        ("auto", t("dev_auto")),
-        ("cuda", t("dev_cuda")),
-        ("cpu", t("dev_cpu")),
-    ]
+LANGUAGES = [
+    ("keyboard_layout", "По раскладке клавиатуры (RU / EN)"),
+    ("auto", "Автоопределение (приоритет Русский / English)"),
+    ("ru_en", "Только Русский и English (без других языков)"),
+    ("ru", "Русский"),
+    ("en", "English"),
+    ("uk", "Українська"),
+    ("de", "Deutsch"),
+    ("fr", "Français"),
+    ("es", "Español"),
+    ("auto_all", "Автоопределение (все 99 языков)"),
+]
 
+MODES = [
+    ("hold", "Удержание — пока держишь клавишу, идёт запись"),
+    ("toggle", "Переключение — нажал раз (старт), второй раз (стоп)"),
+]
 
-def _modes_list():
-    return [
-        ("hold", t("mode_hold")),
-        ("toggle", t("mode_toggle")),
-    ]
+FLOATING_MODES = [
+    ("always", "Всегда показывать на экране"),
+    ("recording", "Только во время записи (автоскрытие)"),
+    ("hidden", "Скрыта (только горячая клавиша и трей)"),
+]
 
-
-def _floating_modes_list():
-    return [
-        ("always", t("float_always")),
-        ("recording", t("float_recording")),
-        ("hidden", t("float_hidden")),
-    ]
-
-
-def _idle_unload_list():
-    return [
-        (0, t("idle_0")),
-        (1, t("idle_1")),
-        (3, t("idle_3")),
-        (5, t("idle_5")),
-        (10, t("idle_10")),
-        (15, t("idle_15")),
-    ]
+IDLE_UNLOAD_OPTIONS = [
+    (0, "Не выгружать (всегда в видеопамяти)"),
+    (1, "Через 1 минуту простоя"),
+    (3, "Через 3 минуты простоя"),
+    (5, "Через 5 минут простоя (рекомендуется)"),
+    (10, "Через 10 минут простоя"),
+    (15, "Через 15 минут простоя"),
+]
 
 
 class UninstallConfirmDialog(QDialog):
@@ -207,7 +201,7 @@ class UninstallConfirmDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(t("uninst_title", app=APP_NAME))
+        self.setWindowTitle(f"Удаление {APP_NAME}")
         self.setModal(True)
         self.setMinimumWidth(420)
         self.setStyleSheet(DARK_STYLE)
@@ -218,11 +212,13 @@ class UninstallConfirmDialog(QDialog):
         root.setSpacing(12)
         root.setContentsMargins(18, 16, 18, 16)
 
-        title = QLabel(t("uninst_heading", app=APP_NAME))
+        title = QLabel(f"Удалить {APP_NAME} с компьютера?")
         title.setObjectName("TitleLabel")
         root.addWidget(title)
 
-        desc = QLabel(t("uninst_desc"))
+        desc = QLabel(
+            "Приложение закроется, уберёт себя из автозапуска и полностью удалит выбранные файлы:"
+        )
         desc.setWordWrap(True)
         root.addWidget(desc)
 
@@ -232,25 +228,29 @@ class UninstallConfirmDialog(QDialog):
         v.setContentsMargins(14, 12, 14, 12)
         v.setSpacing(8)
 
-        self.remove_app_cb = QCheckBox(t("uninst_rm_app", size=format_size(app_bytes)))
+        self.remove_app_cb = QCheckBox(
+            f"Удалить папку программы и окружение ({format_size(app_bytes)})"
+        )
         self.remove_app_cb.setChecked(True)
         v.addWidget(self.remove_app_cb)
 
-        self.remove_models_cb = QCheckBox(t("uninst_rm_models", size=format_size(models_bytes)))
+        self.remove_models_cb = QCheckBox(
+            f"Удалить скачанные модели Whisper ({format_size(models_bytes)})"
+        )
         self.remove_models_cb.setChecked(True)
         v.addWidget(self.remove_models_cb)
 
         root.addWidget(card)
 
-        note = QLabel(t("uninst_note"))
+        note = QLabel("Другие файлы и чужие модели Hugging Face не будут затронуты.")
         note.setObjectName("SubtleLabel")
         root.addWidget(note)
 
         btns = QHBoxLayout()
         btns.addStretch(1)
-        cancel_btn = QPushButton(t("btn_cancel"))
+        cancel_btn = QPushButton("Отмена")
         cancel_btn.clicked.connect(self.reject)
-        del_btn = QPushButton(t("uninst_confirm"))
+        del_btn = QPushButton("Удалить полностью")
         del_btn.setObjectName("DangerBtn")
         del_btn.clicked.connect(self.accept)
         btns.addWidget(cancel_btn)
@@ -268,9 +268,9 @@ class SettingsDialog(QDialog):
 
     def __init__(self, config: AppConfig, backend_label: str, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(t("settings_title", app=APP_NAME))
+        self.setWindowTitle(f"{APP_NAME} — Настройки")
         self.setModal(True)
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(520)
         self.setStyleSheet(DARK_STYLE)
 
         self._config = copy.deepcopy(config)
@@ -292,7 +292,7 @@ class SettingsDialog(QDialog):
 
         # Header
         header_row = QHBoxLayout()
-        title = QLabel(f"🎙 {APP_NAME}")
+        title = QLabel(APP_NAME)
         title.setObjectName("TitleLabel")
         ver = QLabel(f"v{APP_VERSION}  •  {backend_label}")
         ver.setObjectName("SubtleLabel")
@@ -302,7 +302,7 @@ class SettingsDialog(QDialog):
         root.addLayout(header_row)
 
         # --- Section 1: Controls ---
-        sec1 = QLabel(t("sec_controls"))
+        sec1 = QLabel("УПРАВЛЕНИЕ И ГОРЯЧАЯ КЛАВИША")
         sec1.setObjectName("SectionLabel")
         root.addWidget(sec1)
 
@@ -318,46 +318,40 @@ class SettingsDialog(QDialog):
         self._hotkey_btn.clicked.connect(self._toggle_hotkey_capture)
         hk_row.addWidget(self._hotkey_btn)
         hk_row.addStretch(1)
-        form1.addRow(t("lbl_hotkey"), hk_row)
+        form1.addRow("Горячая клавиша:", hk_row)
 
         presets_row = QHBoxLayout()
         presets_row.setSpacing(6)
         for token, label in [
-            ("ctrl_r", t("key_ctrl_r")),
-            ("alt_r", t("key_alt_r")),
+            ("ctrl_r", "Правый Ctrl"),
+            ("alt_r", "Правый Alt"),
             ("f9", "F9"),
-            ("ctrl+shift+space", t("preset_ctrl_shift_space")),
+            ("ctrl+shift+space", "Ctrl+Shift+Пробел"),
         ]:
             b = QPushButton(label)
             b.setObjectName("PresetBtn")
-            b.clicked.connect(lambda checked=False, tok=token: self._set_hotkey(tok))
+            b.clicked.connect(lambda checked=False, t=token: self._set_hotkey(t))
             presets_row.addWidget(b)
         presets_row.addStretch(1)
-        form1.addRow(t("lbl_presets"), presets_row)
+        form1.addRow("Быстрый выбор:", presets_row)
 
         self._mode_combo = QComboBox()
-        for val, label in _modes_list():
+        for val, label in MODES:
             self._mode_combo.addItem(label, val)
         self._select_combo_data(self._mode_combo, config.trigger_mode)
-        form1.addRow(t("lbl_mode"), self._mode_combo)
+        form1.addRow("Режим клавиши:", self._mode_combo)
 
         self._floating_mode_combo = QComboBox()
-        for val, label in _floating_modes_list():
+        for val, label in FLOATING_MODES:
             self._floating_mode_combo.addItem(label, val)
         cur_fmode = config.floating_mode or ("always" if config.show_floating_button else "hidden")
         self._select_combo_data(self._floating_mode_combo, cur_fmode)
-        form1.addRow(t("lbl_floating"), self._floating_mode_combo)
-
-        self._ui_lang_combo = QComboBox()
-        for val, label in ui_language_choices():
-            self._ui_lang_combo.addItem(label, val)
-        self._select_combo_data(self._ui_lang_combo, config.ui_language or "auto")
-        form1.addRow(t("lbl_ui_lang"), self._ui_lang_combo)
+        form1.addRow("Плавающая кнопка:", self._floating_mode_combo)
 
         root.addWidget(card1)
 
         # --- Section 2: Microphone ---
-        sec2 = QLabel(t("sec_mic"))
+        sec2 = QLabel("МИКРОФОН")
         sec2.setObjectName("SectionLabel")
         root.addWidget(sec2)
 
@@ -370,30 +364,30 @@ class SettingsDialog(QDialog):
         mic_row = QHBoxLayout()
         self._mic_combo = QComboBox()
         self._populate_mics()
-        self._refresh_mic_btn = QPushButton("↻")
+        self._refresh_mic_btn = QPushButton("R")
         self._refresh_mic_btn.setFixedWidth(34)
-        self._refresh_mic_btn.setToolTip(t("tip_refresh_mics"))
+        self._refresh_mic_btn.setToolTip("Обновить список микрофонов")
         self._refresh_mic_btn.clicked.connect(self._populate_mics)
         mic_row.addWidget(self._mic_combo, 1)
         mic_row.addWidget(self._refresh_mic_btn)
-        form2.addRow(t("lbl_input_dev"), mic_row)
+        form2.addRow("Устройство ввода:", mic_row)
 
         test_row = QHBoxLayout()
         self._mic_bar = QProgressBar()
         self._mic_bar.setRange(0, 100)
         self._mic_bar.setValue(0)
         self._mic_bar.setTextVisible(False)
-        self._mic_test_btn = QPushButton(t("btn_test"))
+        self._mic_test_btn = QPushButton("Проверить")
         self._mic_test_btn.setFixedWidth(100)
         self._mic_test_btn.clicked.connect(self._toggle_mic_test)
         test_row.addWidget(self._mic_bar, 1)
         test_row.addWidget(self._mic_test_btn)
-        form2.addRow(t("lbl_sound_lvl"), test_row)
+        form2.addRow("Уровень звука:", test_row)
 
         root.addWidget(card2)
 
         # --- Section 3: Whisper Recognition ---
-        sec3 = QLabel(t("sec_whisper"))
+        sec3 = QLabel("РАСПОЗНАВАНИЕ РЕЧИ (WHISPER)")
         sec3.setObjectName("SectionLabel")
         root.addWidget(sec3)
 
@@ -404,45 +398,37 @@ class SettingsDialog(QDialog):
         form3.setSpacing(9)
 
         self._model_combo = QComboBox()
-        for val, label in _models_list():
+        for val, label in MODELS:
             self._model_combo.addItem(label, val)
         self._select_combo_data(self._model_combo, config.model_size)
-        form3.addRow(t("lbl_model"), self._model_combo)
+        form3.addRow("Модель Whisper:", self._model_combo)
 
         self._device_combo = QComboBox()
-        for val, label in _devices_list():
+        for val, label in DEVICES:
             self._device_combo.addItem(label, val)
         self._select_combo_data(self._device_combo, config.device)
-        form3.addRow(t("lbl_device"), self._device_combo)
+        form3.addRow("Устройство расчёта:", self._device_combo)
 
         self._lang_combo = QComboBox()
-        for val, label in speech_language_choices():
+        for val, label in LANGUAGES:
             self._lang_combo.addItem(label, val)
         self._select_combo_data(self._lang_combo, config.language)
-        self._lang_combo.currentIndexChanged.connect(self._sync_priority_lang_enabled)
-        form3.addRow(t("lbl_speech_lang"), self._lang_combo)
-
-        self._prio_lang_combo = QComboBox()
-        for val, label in priority_language_choices():
-            self._prio_lang_combo.addItem(label, val)
-        self._select_combo_data(self._prio_lang_combo, config.priority_language or "auto")
-        self._sync_priority_lang_enabled()
-        form3.addRow(t("lbl_priority_lang"), self._prio_lang_combo)
+        form3.addRow("Язык речи:", self._lang_combo)
 
         self._prompt_edit = QLineEdit(config.initial_prompt)
-        self._prompt_edit.setPlaceholderText(t("placeholder_prompt"))
-        form3.addRow(t("lbl_prompt"), self._prompt_edit)
+        self._prompt_edit.setPlaceholderText("Необязательно: имена, термины, ники (через запятую)")
+        form3.addRow("Словарь-подсказка:", self._prompt_edit)
 
         self._idle_unload_combo = QComboBox()
-        for mins, label in _idle_unload_list():
+        for mins, label in IDLE_UNLOAD_OPTIONS:
             self._idle_unload_combo.addItem(label, mins)
         self._select_combo_data(self._idle_unload_combo, config.idle_unload_minutes)
-        form3.addRow(t("lbl_idle_unload"), self._idle_unload_combo)
+        form3.addRow("Освобождать VRAM:", self._idle_unload_combo)
 
         root.addWidget(card3)
 
         # --- Section 4: Insertion & System ---
-        sec4 = QLabel(t("sec_system"))
+        sec4 = QLabel("ВСТАВКА ТЕКСТА И СИСТЕМА")
         sec4.setObjectName("SectionLabel")
         root.addWidget(sec4)
 
@@ -452,27 +438,27 @@ class SettingsDialog(QDialog):
         v4.setContentsMargins(14, 10, 14, 10)
         v4.setSpacing(7)
 
-        self._auto_enter_cb = QCheckBox(t("cb_auto_enter"))
+        self._auto_enter_cb = QCheckBox("Автоматически нажимать Enter после вставки текста")
         self._auto_enter_cb.setChecked(config.auto_enter)
         v4.addWidget(self._auto_enter_cb)
 
-        self._trailing_space_cb = QCheckBox(t("cb_trailing_space"))
+        self._trailing_space_cb = QCheckBox("Добавлять пробел в конце вставленного текста")
         self._trailing_space_cb.setChecked(config.trailing_space)
         v4.addWidget(self._trailing_space_cb)
 
-        self._restore_clip_cb = QCheckBox(t("cb_restore_clip"))
+        self._restore_clip_cb = QCheckBox("Сохранять и восстанавливать буфер обмена после вставки")
         self._restore_clip_cb.setChecked(config.restore_clipboard)
         v4.addWidget(self._restore_clip_cb)
 
-        self._sounds_cb = QCheckBox(t("cb_sounds"))
+        self._sounds_cb = QCheckBox("Звуковые сигналы старта и остановки записи")
         self._sounds_cb.setChecked(config.sound_effects)
         v4.addWidget(self._sounds_cb)
 
-        self._autostart_cb = QCheckBox(t("cb_autostart"))
+        self._autostart_cb = QCheckBox("Запускать SMART ymnaya govorilka автоматически вместе с Windows")
         self._autostart_cb.setChecked(is_autostart_enabled())
         v4.addWidget(self._autostart_cb)
 
-        self._updates_cb = QCheckBox(t("cb_updates"))
+        self._updates_cb = QCheckBox("Автоматически проверять обновления на GitHub при запуске")
         self._updates_cb.setChecked(config.auto_check_updates)
         v4.addWidget(self._updates_cb)
 
@@ -480,17 +466,17 @@ class SettingsDialog(QDialog):
 
         # Buttons
         btn_row = QHBoxLayout()
-        uninstall_btn = QPushButton(t("btn_uninstall"))
+        uninstall_btn = QPushButton("Удалить приложение...")
         uninstall_btn.setObjectName("DangerBtn")
         uninstall_btn.clicked.connect(self._on_uninstall_clicked)
-        update_btn = QPushButton(t("btn_updates"))
+        update_btn = QPushButton("Обновления")
         update_btn.clicked.connect(self.check_updates_requested.emit)
         btn_row.addWidget(uninstall_btn)
         btn_row.addWidget(update_btn)
         btn_row.addStretch(1)
-        cancel_btn = QPushButton(t("btn_cancel"))
+        cancel_btn = QPushButton("Отмена")
         cancel_btn.clicked.connect(self.reject)
-        save_btn = QPushButton(t("btn_save"))
+        save_btn = QPushButton("Сохранить")
         save_btn.setObjectName("PrimaryBtn")
         save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(cancel_btn)
@@ -509,17 +495,13 @@ class SettingsDialog(QDialog):
                 combo.setCurrentIndex(i)
                 return
 
-    def _sync_priority_lang_enabled(self) -> None:
-        is_auto = (self._lang_combo.currentData() or "auto") == "auto"
-        self._prio_lang_combo.setEnabled(is_auto)
-
     def _populate_mics(self) -> None:
         self._mic_combo.clear()
-        self._mic_combo.addItem(t("mic_default"), (None, ""))
+        self._mic_combo.addItem("Системный микрофон по умолчанию", (None, ""))
         devices = list_input_devices()
         selected_idx = 0
         for dev in devices:
-            suffix = t("mic_default_suffix") if dev.is_default else ""
+            suffix = " (по умолчанию)" if dev.is_default else ""
             self._mic_combo.addItem(f"{dev.name}{suffix}", (dev.index, dev.name))
             if self._config.input_device_name and dev.name == self._config.input_device_name:
                 selected_idx = self._mic_combo.count() - 1
@@ -553,7 +535,7 @@ class SettingsDialog(QDialog):
         self._capture_best.clear()
         self._hotkey_btn.setObjectName("CaptureActive")
         self._refresh_widget_style(self._hotkey_btn)
-        self._hotkey_btn.setText(t("capture_prompt"))
+        self._hotkey_btn.setText("Нажмите клавишу или сочетание...")
 
         def on_press(key):
             tok = key_to_token(key)
@@ -632,14 +614,14 @@ class SettingsDialog(QDialog):
                 callback=cb,
             )
             self._test_stream.start()
-            self._mic_test_btn.setText(t("btn_stop"))
+            self._mic_test_btn.setText("Стоп")
             self._meter_timer.start()
         except Exception as exc:
             self._stop_mic_test()
             QMessageBox.warning(
                 self,
-                t("mic_err_title", app=APP_NAME),
-                t("mic_err_body", err=exc),
+                f"{APP_NAME} — Микрофон",
+                f"Не удалось открыть микрофон:\n{exc}",
             )
 
     def _update_mic_bar(self) -> None:
@@ -655,7 +637,7 @@ class SettingsDialog(QDialog):
                 pass
             self._test_stream = None
         self._mic_bar.setValue(0)
-        self._mic_test_btn.setText(t("btn_test"))
+        self._mic_test_btn.setText("Проверить")
 
     def _on_uninstall_clicked(self) -> None:
         self._stop_hotkey_capture()
@@ -677,13 +659,11 @@ class SettingsDialog(QDialog):
         self._config.trigger_mode = self._mode_combo.currentData()
         self._config.floating_mode = self._floating_mode_combo.currentData()
         self._config.show_floating_button = self._config.floating_mode != "hidden"
-        self._config.ui_language = self._ui_lang_combo.currentData() or "auto"
         self._config.input_device = dev_idx
         self._config.input_device_name = dev_name
         self._config.model_size = self._model_combo.currentData()
         self._config.device = self._device_combo.currentData()
         self._config.language = self._lang_combo.currentData()
-        self._config.priority_language = self._prio_lang_combo.currentData() or "auto"
         self._config.initial_prompt = self._prompt_edit.text().strip()
         self._config.idle_unload_minutes = int(self._idle_unload_combo.currentData() or 0)
         self._config.auto_enter = self._auto_enter_cb.isChecked()

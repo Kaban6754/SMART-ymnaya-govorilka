@@ -24,11 +24,10 @@ echo Остановка VoiceType...
 powershell -NoProfile -Command "$dir = '%APP_DIR%'; Get-CimInstance Win32_Process | Where-Object { ($_.Name -like 'python*') -and $_.CommandLine -and ($_.CommandLine.IndexOf('main.py', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -and ($_.CommandLine.IndexOf($dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo Удаление автозапуска и ярлыков...
-del /f /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\VoiceType.lnk" >nul 2>&1
-del /f /q "%USERPROFILE%\Desktop\VoiceType.lnk" >nul 2>&1
+del /f /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\SMART ymnaya govorilka.lnk" >nul 2>&1
+del /f /q "%USERPROFILE%\Desktop\SMART ymnaya govorilka.lnk" >nul 2>&1
 
 echo Удаление скачанных моделей Whisper...
-powershell -NoProfile -Command "$hub = Join-Path $env:USERPROFILE '.cache\huggingface\hub'; if (Test-Path $hub) { Get-ChildItem $hub -Directory -Filter 'models--*faster-whisper*' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }"
 
 echo Удаление папки приложения...
 set "TMP_BAT=%TEMP%\voicetype_rm_%RANDOM%.bat"

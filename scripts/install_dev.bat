@@ -35,5 +35,5 @@ if not errorlevel 1 (
 )
 
 echo.
-echo Готово! Запускайте приложение через "Запустить VoiceType.vbs".
+echo Готово! Запускайте приложение через "Запустить SMART ymnaya govorilka.vbs".
 pause

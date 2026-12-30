@@ -255,6 +255,38 @@ def get_foreground_hwnd() -> int:
     return int(user32.GetForegroundWindow())
 
 
+def keyboard_layout_language(layout: int) -> str:
+    """Map all English and Russian LANGIDs, including regional variants."""
+    primary = int(layout) & 0x03FF
+    return {0x09: "en", 0x19: "ru"}.get(primary, "auto")
+
+
+def resolve_dictation_language(configured: str, hwnd: Optional[int]) -> str:
+    """Read the input layout of the target window's owning thread.
+
+    Read only; never switches the keyboard layout or activates a window.
+    Other or unavailable layouts fall back to Whisper auto-detection.
+    """
+    if configured != "keyboard_layout":
+        return configured or "auto"
+    if not hwnd:
+        return "auto"
+    try:
+        get_thread = user32.GetWindowThreadProcessId
+        get_thread.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        get_thread.restype = wintypes.DWORD
+        thread_id = get_thread(hwnd, None)
+        if not thread_id:
+            return "auto"
+        get_layout = user32.GetKeyboardLayout
+        get_layout.argtypes = [wintypes.DWORD]
+        get_layout.restype = ctypes.c_void_p
+        layout = get_layout(thread_id)
+        return keyboard_layout_language(layout or 0)
+    except (OSError, ValueError, TypeError):
+        return "auto"
+
+
 def restore_foreground_hwnd(hwnd: int) -> None:
     if hwnd and user32.IsWindow(hwnd):
         try:
@@ -345,7 +377,7 @@ def inject_text(
 
 def _startup_shortcut_path() -> Path:
     appdata = os.environ.get("APPDATA", "")
-    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "VoiceType.lnk"
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "SMART ymnaya govorilka.lnk"
 
 
 def is_autostart_enabled() -> bool:
@@ -374,7 +406,7 @@ def set_autostart(enabled: bool, project_dir: Path) -> bool:
             lnk.Targetpath = target
             lnk.Arguments = f'"{main_py}"'
         lnk.WorkingDirectory = str(project_dir)
-        lnk.Description = "VoiceType — голосовой ввод текста"
+        lnk.Description = "SMART ymnaya govorilka — голосовой ввод текста"
         lnk.save()
         return True
     except Exception:

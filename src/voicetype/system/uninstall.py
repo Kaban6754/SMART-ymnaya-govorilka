@@ -10,43 +10,12 @@ from pathlib import Path
 from typing import List, Tuple
 
 from voicetype.config import APP_DIR, CUDA_LIBS_DIR, MODELS_DIR
-from voicetype.i18n import get_language
 from voicetype.system.text_input import set_autostart
 
-# Patterns matching only faster-whisper model cache folders (never touches unrelated HF models)
-_WHISPER_CACHE_GLOBS = (
-    "models--*faster-whisper*",
-    "models--Systran--faster-whisper*",
-    "models--mobiuslabsgmbh--faster-whisper*",
-    "models--dropbox-dash--faster-whisper*",
-)
-
-
+# The fork owns only its app-local model cache.
 def find_whisper_model_dirs() -> List[Path]:
-    """Return all directories containing downloaded faster-whisper models."""
-    found: List[Path] = []
-    seen: set[str] = set()
-
-    # 1. Local models folder inside app directory (if present)
     local_models = APP_DIR / "models"
-    if local_models.is_dir():
-        key = str(local_models.resolve()).lower()
-        seen.add(key)
-        found.append(local_models)
-
-    # 2. Hugging Face cache folders belonging specifically to faster-whisper
-    hf_home = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
-    hf_hub = hf_home / "hub"
-    if hf_hub.is_dir():
-        for pattern in _WHISPER_CACHE_GLOBS:
-            for p in hf_hub.glob(pattern):
-                if p.is_dir():
-                    key = str(p.resolve()).lower()
-                    if key not in seen:
-                        seen.add(key)
-                        found.append(p)
-
-    return found
+    return [local_models] if local_models.is_dir() else []
 
 
 def dir_size_bytes(path: Path) -> int:
@@ -64,10 +33,9 @@ def dir_size_bytes(path: Path) -> int:
 
 def format_size(num_bytes: int) -> str:
     mb = num_bytes / (1024 * 1024)
-    gb_unit, mb_unit = ("ГБ", "МБ") if get_language() in ("ru", "uk") else ("GB", "MB")
     if mb >= 1024:
-        return f"{mb / 1024:.2f} {gb_unit}"
-    return f"{mb:.1f} {mb_unit}"
+        return f"{mb / 1024:.2f} ГБ"
+    return f"{mb:.1f} МБ"
 
 
 def get_cleanup_sizes() -> Tuple[int, int]:
@@ -97,8 +65,8 @@ def delete_whisper_models() -> int:
 def remove_desktop_shortcuts() -> None:
     """Remove VoiceType shortcuts from Desktop and Start Menu if they exist."""
     candidates = [
-        Path.home() / "Desktop" / "VoiceType.lnk",
-        Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "VoiceType.lnk",
+        Path.home() / "Desktop" / "SMART ymnaya govorilka.lnk",
+        Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "SMART ymnaya govorilka.lnk",
     ]
     for lnk in candidates:
         try:

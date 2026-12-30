@@ -30,18 +30,7 @@ from voicetype.core.speech import (  # noqa: E402
     choose_fallback_language,
     extract_speech_audio,
 )
-from voicetype.i18n import (  # noqa: E402
-    EXPLICIT_SPEECH_LANGUAGES,
-    SUPPORTED_UI_LANGS,
-    TRANSLATIONS,
-    get_language,
-    priority_language_choices,
-    resolve_priority_language,
-    set_language,
-    speech_language_choices,
-    t,
-)
-from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey, key_to_token  # noqa: E402
+from voicetype.system.hotkeys import GlobalHotkeyManager, key_to_token  # noqa: E402
 from voicetype.system.text_input import (  # noqa: E402
     is_valid_target_hwnd,
     restore_clipboard_snapshot,
@@ -74,7 +63,6 @@ class TestConfig(unittest.TestCase):
                 hotkey="alt_r",
                 trigger_mode="toggle",
                 language="ru_en",
-                priority_language="es",
                 idle_unload_minutes=10,
                 auto_enter=True,
             )
@@ -88,7 +76,6 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.hotkey, "alt_r")
             self.assertEqual(loaded.trigger_mode, "toggle")
             self.assertEqual(loaded.language, "ru_en")
-            self.assertEqual(loaded.priority_language, "es")
             self.assertEqual(loaded.idle_unload_minutes, 10)
             self.assertTrue(loaded.auto_enter)
 
@@ -166,9 +153,6 @@ class TestSpeech(unittest.TestCase):
         self.assertEqual(_clean_text("Субтитры сделал DimaTorzok", 0.05), "")
         self.assertEqual(_clean_text("Продолжение следует...", 0.05), "")
         self.assertEqual(_clean_text("Thank you for watching!", 0.05), "")
-        self.assertEqual(_clean_text("Gracias por ver.", 0.05), "")
-        self.assertEqual(_clean_text("ご視聴ありがとうございました。", 0.05), "")
-        self.assertEqual(_clean_text("感谢观看", 0.05), "")
         self.assertEqual(_clean_text("Привет", 0.002), "")  # near-silence short phrase
         self.assertEqual(_clean_text("  Привет,   как дела?  ", 0.05), "Привет, как дела?")
 
@@ -205,18 +189,6 @@ class TestSpeech(unittest.TestCase):
         # auto_all never overrides
         self.assertIsNone(
             choose_fallback_language("pl", 0.12, [("pl", 0.12), ("ru", 0.11)], "auto_all")
-        )
-        # Non-Russian UI languages prefer their own language on low-confidence noise, not Russian
-        self.assertEqual(
-            choose_fallback_language("cy", 0.18, [("cy", 0.18), ("en", 0.15)], "auto", preferred_lang="en"),
-            "en",
-        )
-        self.assertEqual(
-            choose_fallback_language("pt", 0.30, [("pt", 0.30), ("es", 0.25)], "auto", preferred_lang="es"),
-            "es",
-        )
-        self.assertIsNone(
-            choose_fallback_language("de", 0.91, [("de", 0.91), ("en", 0.03)], "auto", preferred_lang="en")
         )
 
     def test_vad_empty_skips_segments_and_unload_guarded(self) -> None:
@@ -256,13 +228,8 @@ class TestSpeech(unittest.TestCase):
 
         transcriber._model = FakeModel()
         fake_speech = np.full((16000,), 0.08, dtype=np.float32)
-        prev_lang = get_language()
-        set_language("ru")
-        try:
-            with patch("voicetype.core.speech.extract_speech_audio", return_value=fake_speech):
-                res = transcriber.transcribe(fake_speech, language="auto")
-        finally:
-            set_language(prev_lang)
+        with patch("voicetype.core.speech.extract_speech_audio", return_value=fake_speech):
+            res = transcriber.transcribe(fake_speech, language="auto")
 
         self.assertEqual(calls, [None, "ru"])
         self.assertFalse(consumed["called"])
@@ -420,10 +387,6 @@ class TestUI(unittest.TestCase):
         tray.set_unload_enabled(False)
         tray.set_unload_enabled(True)
         tray.update_history(["Первая фраза", "Вторая фраза"])
-        dlg.deleteLater()
-        tray.hide()
-        tray.deleteLater()
-        _QT_APP.processEvents()
 
 
 class TestUpdaterAndUninstall(unittest.TestCase):
@@ -434,7 +397,7 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         self.assertFalse(is_newer_version("1.0.9", "1.1.0"))
 
     def test_github_repo_configured_and_git_updater_detection(self) -> None:
-        self.assertEqual(GITHUB_REPO, "Fobrog/VoiceType")
+        self.assertEqual(GITHUB_REPO, "")
         self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
         # Frozen exe must never use git pull updater
         self.assertFalse(can_use_git_updater(APP_DIR, is_frozen=True))
@@ -529,117 +492,13 @@ class TestUpdaterAndUninstall(unittest.TestCase):
             self.assertEqual(info.kind, "release")
             self.assertEqual(info.version, "1.2.2")
             self.assertEqual(info.size_bytes, 94500000)
-            self.assertTrue(info.download_url.endswith("/v1.2.2/VoiceType_Setup.exe"))
+            self.assertTrue(info.download_url.endswith("/v1.2.2/SMARTYmnayaGovorilka_Setup.exe"))
 
     def test_find_whisper_model_dirs(self) -> None:
         dirs = find_whisper_model_dirs()
         self.assertIsInstance(dirs, list)
         for d in dirs:
             self.assertTrue(d.is_dir())
-
-
-class TestI18n(unittest.TestCase):
-    def test_all_ui_translations_complete_and_placeholders_match(self) -> None:
-        import re
-
-        en_table = TRANSLATIONS["en"]
-        en_keys = set(en_table.keys())
-        self.assertEqual(set(TRANSLATIONS.keys()), SUPPORTED_UI_LANGS)
-        self.assertGreaterEqual(len(SUPPORTED_UI_LANGS), 10)
-
-        ph_re = re.compile(r"\{([a-zA-Z0-9_]+)\}")
-        for lang, table in TRANSLATIONS.items():
-            self.assertEqual(set(table.keys()), en_keys, f"Key mismatch in language '{lang}'")
-            for k, en_val in en_table.items():
-                val = table[k]
-                self.assertTrue(val.strip(), f"Empty value for '{k}' in '{lang}'")
-                self.assertEqual(
-                    set(ph_re.findall(val)),
-                    set(ph_re.findall(en_val)),
-                    f"Placeholder mismatch for '{k}' in '{lang}'",
-                )
-
-    def test_speech_languages_and_live_ui_retranslation(self) -> None:
-        codes = [code for code, _ in EXPLICIT_SPEECH_LANGUAGES]
-        for expected in ("en", "ru", "es", "zh", "de", "fr", "pt", "uk", "it", "pl", "tr", "ja", "ko", "ar", "hi"):
-            self.assertIn(expected, codes)
-        self.assertGreaterEqual(len(speech_language_choices()), 23)
-
-        prev = get_language()
-        try:
-            tray = VoiceTray(
-                on_toggle_recording=lambda: None,
-                on_open_settings=lambda: None,
-                on_toggle_floating=lambda: None,
-                on_set_floating_mode=lambda m: None,
-                on_toggle_auto_enter=lambda: None,
-                on_unload_vram=lambda: None,
-                on_check_updates=lambda: None,
-                on_replay_history=lambda txt: None,
-                on_quit=lambda: None,
-            )
-            for lang in ("en", "ru", "es", "de", "zh", "ja", "tr"):
-                set_language(lang)
-                tray.retranslate_ui()
-                self.assertTrue(format_hotkey("ctrl_r"))
-                dlg = SettingsDialog(AppConfig(ui_language=lang, priority_language="de"), "large-v3-turbo • GPU")
-                self.assertIn(t("settings_title", app="VoiceType"), dlg.windowTitle())
-                self.assertTrue(dlg._prio_lang_combo.isEnabled())
-                self.assertEqual(dlg._prio_lang_combo.currentData(), "de")
-                # Switching speech language away from 'auto' disables priority selector
-                dlg._select_combo_data(dlg._lang_combo, "en")
-                self.assertFalse(dlg._prio_lang_combo.isEnabled())
-                dlg._select_combo_data(dlg._lang_combo, "auto")
-                self.assertTrue(dlg._prio_lang_combo.isEnabled())
-                dlg.close()
-                dlg.deleteLater()
-            tray.hide()
-            tray.deleteLater()
-            _QT_APP.processEvents()
-        finally:
-            set_language(prev)
-
-    def test_explicit_priority_language_overrides_ui_language(self) -> None:
-        self.assertGreaterEqual(len(priority_language_choices()), 21)
-        prev = get_language()
-        try:
-            set_language("en")
-            self.assertEqual(resolve_priority_language("auto"), "en")
-            self.assertEqual(resolve_priority_language("ru"), "ru")
-            self.assertEqual(resolve_priority_language("es"), "es")
-
-            # Verify WhisperTranscriber honors explicit priority_language='ru' even when UI is English
-            transcriber = WhisperTranscriber()
-            calls: list[str | None] = []
-
-            class FakeModel:
-                def transcribe(self_inner, audio, **kwargs):
-                    calls.append(kwargs.get("language"))
-                    if kwargs.get("language") is None:
-                        info = types.SimpleNamespace(
-                            language="en",
-                            language_probability=0.35,
-                            duration_after_vad=1.0,
-                            all_language_probs=[("en", 0.35), ("ru", 0.28)],
-                        )
-                        return iter([]), info
-                    info = types.SimpleNamespace(
-                        language="ru",
-                        language_probability=1.0,
-                        duration_after_vad=1.0,
-                        all_language_probs=None,
-                    )
-                    return iter([types.SimpleNamespace(text="Привет", no_speech_prob=0.01)]), info
-
-            transcriber._model = FakeModel()
-            fake_speech = np.full((16000,), 0.08, dtype=np.float32)
-            with patch("voicetype.core.speech.extract_speech_audio", return_value=fake_speech):
-                res = transcriber.transcribe(fake_speech, language="auto", priority_language="ru")
-            self.assertEqual(calls, [None, "ru"])
-            self.assertEqual(res.text, "Привет")
-            self.assertEqual(res.language, "ru")
-        finally:
-            set_language(prev)
 
 
 if __name__ == "__main__":

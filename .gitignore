@@ -16,3 +16,5 @@ cuda_libs/
 config.json
 config.tmp
 voicetype.log*
+
+vulkan_runtime/

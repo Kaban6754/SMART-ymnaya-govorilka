@@ -28,10 +28,9 @@ class AppConfig:
 
     # Speech recognition settings
     model_size: str = "large-v3-turbo"  # large-v3-turbo, medium, small, base
-    device: str = "auto"                # "auto", "cuda", "cpu"
+    device: str = "auto"                # "auto", "cuda", "vulkan", "cpu"
     compute_type: str = "auto"          # "auto", "float16", "int8_float16", "int8"
-    language: str = "auto"              # "auto", "auto_all", "ru_en", "ru", "en", ...
-    priority_language: str = "auto"     # Preferred fallback language in "auto" mode ("auto" = UI language, or ISO code)
+    language: str = "keyboard_layout"   # RU/EN from target window, or manual/auto
     initial_prompt: str = ""            # Optional vocabulary hint (names, terms)
     idle_unload_minutes: int = 5        # Auto-unload from VRAM/RAM after N min idle (0 = never)
 
@@ -47,9 +46,8 @@ class AppConfig:
     paste_delay_ms: int = 80            # Small delay before Ctrl+V
 
     # System & updates settings
-    ui_language: str = "auto"           # "auto" (Windows UI lang) or "en", "ru", "uk", "es", "de", "fr", "pt", "zh", "ja", "tr"
     autostart: bool = False             # Launch with Windows
-    auto_check_updates: bool = True     # Check GitHub Releases on startup
+    auto_check_updates: bool = False     # Check GitHub Releases on startup
     github_repo: str = ""               # Optional override ("owner/repo")
 
     @classmethod

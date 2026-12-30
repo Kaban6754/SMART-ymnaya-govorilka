@@ -13,10 +13,10 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
 from voicetype.config import APP_DIR, IS_FROZEN, AppConfig
-from voicetype.i18n import set_language, t
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
     get_foreground_hwnd,
+    resolve_dictation_language,
     inject_text,
     is_valid_target_hwnd,
     set_autostart,
@@ -55,7 +55,6 @@ class VoiceController(QObject):
         super().__init__()
         self._app = app
         self._config = AppConfig.load()
-        set_language(self._config.ui_language)
         self._history: List[str] = []
         self._state: str = "loading"
         self._target_hwnd: Optional[int] = None
@@ -63,6 +62,7 @@ class VoiceController(QObject):
         self._update_progress_dlg: Optional[QProgressDialog] = None
         self._transcribing: bool = False
         self._recording_started_at: float = 0.0
+        self._recording_language: str = "auto"
         self._last_activity: float = time.monotonic()
 
         # Core components
@@ -185,24 +185,24 @@ class VoiceController(QObject):
         self._sync_floating_visibility()
 
         hk = format_hotkey(self._config.hotkey)
-        mode_short = t("mode_short_hold") if self._config.trigger_mode == "hold" else t("mode_short_toggle")
+        mode_ru = "удержание" if self._config.trigger_mode == "hold" else "переключение"
         backend = self._transcriber.backend_label
 
         if state == "loading":
-            status_line = short_msg or t("tray_loading_status")
+            status_line = short_msg or "Загрузка модели..."
             tooltip = f"{APP_NAME} — {status_line}"
         elif state == "recording":
-            status_line = t("status_recording")
-            tooltip = t("tooltip_recording", app=APP_NAME, hk=hk)
+            status_line = "Идёт запись голоса..."
+            tooltip = f"{APP_NAME} — Запись... ({hk})"
         elif state == "transcribing":
-            status_line = short_msg or t("status_transcribing")
+            status_line = short_msg or "Распознавание речи..."
             tooltip = f"{APP_NAME} — {status_line}"
         elif state == "error":
-            status_line = t("status_error", msg=short_msg)
+            status_line = f"Ошибка: {short_msg}"
             tooltip = f"{APP_NAME} — {status_line}"
         else:
-            status_line = t("status_ready", backend=backend)
-            tooltip = t("tooltip_ready", app=APP_NAME, hk=hk, mode=mode_short, backend=backend)
+            status_line = f"Готов • {backend}"
+            tooltip = f"{APP_NAME} — Готов ({hk}, {mode_ru})\n{backend}"
 
         self._tray.set_state(state, tooltip, status_line)
 
@@ -210,7 +210,7 @@ class VoiceController(QObject):
 
     def _load_model_async(self, *, show_toast: bool = False, skip_warmup: bool = False, silent_ui: bool = False) -> None:
         if not silent_ui:
-            self._set_ui_state("loading", t("float_loading_ai"))
+            self._set_ui_state("loading", "Загрузка ИИ...")
 
         model_size = self._config.model_size
         device = self._config.device
@@ -235,10 +235,10 @@ class VoiceController(QObject):
     def _on_model_status(self, msg: str) -> None:
         if self._recorder.is_recording or self._transcribing:
             return
-        if "CUDA" in msg:
+        if "CUDA" in msg or "Распаковка" in msg:
             short = msg
-        elif self._config.model_size in msg:
-            short = t("float_loading_ai")
+        elif "Загрузка" in msg:
+            short = "Загрузка ИИ..."
         else:
             short = msg
         self._set_ui_state("loading", short)
@@ -255,18 +255,18 @@ class VoiceController(QObject):
 
         if show_toast:
             hk = format_hotkey(self._config.hotkey)
-            mode_hint = t("mode_hint_hold") if self._config.trigger_mode == "hold" else t("mode_hint_toggle")
+            mode_hint = "удерживай" if self._config.trigger_mode == "hold" else "нажми"
             self._tray.showMessage(
-                t("toast_ready_title", app=APP_NAME),
-                t("toast_ready_body", mode_hint=mode_hint, hk=hk, backend=backend),
+                f"{APP_NAME} готов к работе",
+                f"Нажми кнопку микрофона или {mode_hint} {hk} в любом поле ввода.\nДвижок: {backend}",
                 self._tray.icon(),
                 3500,
             )
 
     def _on_model_error(self, err: str) -> None:
-        self._set_ui_state("error", t("float_model_error"), flash_ms=4000)
+        self._set_ui_state("error", "Ошибка модели", flash_ms=4000)
         self._tray.showMessage(
-            t("toast_model_err_title", app=APP_NAME),
+            f"{APP_NAME} — Ошибка загрузки модели",
             err[:220],
             self._tray.MessageIcon.Warning,
             5000,
@@ -298,8 +298,8 @@ class VoiceController(QObject):
             self._set_ui_state("idle")
             if not auto:
                 self._tray.showMessage(
-                    t("toast_vram_freed_title", app=APP_NAME),
-                    t("toast_vram_freed_body"),
+                    f"{APP_NAME} — видеопамять освобождена",
+                    "Модель выгружена из VRAM. При следующей записи она подгрузится автоматически, пока ты говоришь.",
                     self._tray.icon(),
                     3000,
                 )
@@ -313,24 +313,26 @@ class VoiceController(QObject):
         # Allow instant recording even if model was auto-unloaded (parallel wake-up!)
         if not self._transcriber.is_loaded:
             if not self._transcriber.has_loaded_once:
-                self._floating.set_state("loading", t("float_wait_model"))
+                self._floating.set_state("loading", "Ждём модель...")
                 return
             # Start reloading model in background WHILE the user speaks!
             if not self._transcriber.is_loading:
                 self._load_model_async(show_toast=False, skip_warmup=True, silent_ui=True)
 
-        # Remember currently focused external window before starting
+        # Snapshot the external window's layout at the start of this utterance.
         self._track_external_foreground()
+        self._recording_language = resolve_dictation_language(self._config.language, self._target_hwnd)
+        self._floating.set_language(self._recording_language)
 
         try:
             self._recorder.start()
         except Exception as exc:
             log.exception("Mic start failed")
             play_cue("error", self._config.sound_effects)
-            self._set_ui_state("error", t("float_no_mic"), flash_ms=2500)
+            self._set_ui_state("error", "Нет микрофона", flash_ms=2500)
             self._tray.showMessage(
-                t("toast_mic_err_title", app=APP_NAME),
-                t("toast_mic_err_body", err=exc),
+                f"{APP_NAME} — Ошибка микрофона",
+                f"Не удалось открыть микрофон: {exc}",
                 self._tray.MessageIcon.Warning,
                 4000,
             )
@@ -363,11 +365,10 @@ class VoiceController(QObject):
 
         self._transcribing = True
         self._last_activity = time.monotonic()
-        initial_msg = t("float_waking") if not self._transcriber.is_loaded else t("float_transcribing")
+        initial_msg = "Просыпаюсь" if not self._transcriber.is_loaded else "Распознаю"
         self._set_ui_state("transcribing", initial_msg)
 
-        lang = self._config.language
-        prio_lang = self._config.priority_language
+        lang = self._recording_language
         prompt = self._config.initial_prompt
 
         def worker() -> None:
@@ -382,14 +383,9 @@ class VoiceController(QObject):
                         )
                     else:
                         self._transcriber.wait_until_loaded()
-                    self._sig_transcription_status.emit(t("float_transcribing"))
+                    self._sig_transcription_status.emit("Распознаю")
 
-                res = self._transcriber.transcribe(
-                    audio,
-                    language=lang,
-                    initial_prompt=prompt,
-                    priority_language=prio_lang,
-                )
+                res = self._transcriber.transcribe(audio, language=lang, initial_prompt=prompt)
                 self._sig_transcription_done.emit(res.text, res.elapsed_sec, res.language)
             except Exception as exc:
                 log.exception("Transcription error")
@@ -446,14 +442,14 @@ class VoiceController(QObject):
 
         threading.Thread(target=do_paste, daemon=True).start()
         play_cue("done", self._config.sound_effects)
-        self._set_ui_state("done", t("float_done"), flash_ms=1300)
+        self._set_ui_state("done", "Вставлено", flash_ms=1300)
 
     def _on_transcription_error(self, err: str) -> None:
         self._transcribing = False
         play_cue("error", self._config.sound_effects)
-        self._set_ui_state("error", t("float_ai_error"), flash_ms=2600)
+        self._set_ui_state("error", "Ошибка ИИ", flash_ms=2600)
         self._tray.showMessage(
-            t("toast_transcribe_err_title", app=APP_NAME),
+            f"{APP_NAME} — Ошибка распознавания",
             err[:220],
             self._tray.MessageIcon.Warning,
             4000,
@@ -485,7 +481,7 @@ class VoiceController(QObject):
             ),
             daemon=True,
         ).start()
-        self._set_ui_state("done", t("float_done"), flash_ms=1100)
+        self._set_ui_state("done", "Вставлено", flash_ms=1100)
 
     # --- Floating visibility & quick toggles ---
 
@@ -504,8 +500,8 @@ class VoiceController(QObject):
         if notify and mode == "hidden":
             hk = format_hotkey(self._config.hotkey)
             self._tray.showMessage(
-                t("toast_hidden_title", app=APP_NAME),
-                t("toast_hidden_body", hk=hk),
+                f"{APP_NAME} — кнопка скрыта",
+                f"Голосовой ввод продолжает работать по клавише {hk}.\nКликни по значку в трее, чтобы вернуть кнопку.",
                 self._tray.icon(),
                 3000,
             )
@@ -533,8 +529,10 @@ class VoiceController(QObject):
             if manual:
                 QMessageBox.information(
                     self._settings_dialog,
-                    t("upd_title", app=APP_NAME),
-                    t("upd_not_configured", ver=APP_VERSION),
+                    f"{APP_NAME} — Обновления",
+                    f"Текущая версия: v{APP_VERSION}\n\n"
+                    "Автообновление подключается автоматически, когда проект выложен на GitHub "
+                    "и собран через GitHub Actions (или когда указан GITHUB_REPO в src/voicetype/__init__.py).",
                 )
             return
 
@@ -558,29 +556,34 @@ class VoiceController(QObject):
             if manual:
                 QMessageBox.information(
                     self._settings_dialog,
-                    t("upd_title", app=APP_NAME),
-                    t("upd_latest", ver=APP_VERSION),
+                    f"{APP_NAME} — Обновления",
+                    f"У вас уже установлена последняя версия (v{APP_VERSION}).",
                 )
             return
 
         size_str = f" ({format_size(info.size_bytes)})" if info.size_bytes else ""
-        notes_preview = t("upd_whats_new", notes=info.notes[:400]) if info.notes else ""
+        notes_preview = f"\n\nЧто нового:\n{info.notes[:400]}" if info.notes else ""
         if info.kind == "restart":
-            prompt = t("upd_prompt_restart", app=APP_NAME, new_ver=info.version, cur_ver=APP_VERSION)
+            prompt = (
+                f"Новая версия v{info.version} уже загружена в папку программы (сейчас запущена v{APP_VERSION}).\n"
+                "Перезапустить SMART ymnaya govorilka сейчас, чтобы применить обновление?"
+            )
         elif info.kind == "git":
-            prompt = t("upd_prompt_git", new_ver=info.version, cur_ver=APP_VERSION, notes=notes_preview)
+            prompt = (
+                f"Найдена новая версия: v{info.version} (у вас v{APP_VERSION}).\n"
+                f"Обновить код из GitHub (git pull) и перезапустить?{notes_preview}\n\n"
+                "Настройки и скачанные модели Whisper сохранятся."
+            )
         else:
-            prompt = t(
-                "upd_prompt_release",
-                new_ver=info.version,
-                cur_ver=APP_VERSION,
-                size=size_str,
-                notes=notes_preview,
+            prompt = (
+                f"Найдена новая версия: v{info.version} (у вас v{APP_VERSION}).\n"
+                f"Скачать и обновить автоматически{size_str}?{notes_preview}\n\n"
+                "Настройки и скачанные модели Whisper сохранятся."
             )
 
         ans = QMessageBox.question(
             self._settings_dialog,
-            t("upd_avail_title", app=APP_NAME),
+            f"Доступно обновление {APP_NAME}",
             prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
@@ -595,19 +598,19 @@ class VoiceController(QObject):
         if manual:
             QMessageBox.warning(
                 self._settings_dialog,
-                t("upd_err_title", app=APP_NAME),
-                t("upd_err_body", err=err),
+                f"{APP_NAME} — Ошибка проверки обновлений",
+                f"Не удалось проверить обновления на GitHub:\n{err}",
             )
 
     def _start_update_download(self, info: UpdateInfo) -> None:
         if info.kind == "restart":
-            label = t("upd_prog_restart", app=APP_NAME, ver=info.version)
+            label = f"Перезапуск {APP_NAME} (v{info.version})..."
         elif info.kind == "git":
-            label = t("upd_prog_git", app=APP_NAME, ver=info.version)
+            label = f"Обновление {APP_NAME} из GitHub (v{info.version})..."
         else:
-            label = t("upd_prog_download", app=APP_NAME, ver=info.version)
+            label = f"Скачивание {APP_NAME} v{info.version}..."
         dlg = QProgressDialog(label, None, 0, 100, self._settings_dialog)
-        dlg.setWindowTitle(t("upd_prog_title", app=APP_NAME))
+        dlg.setWindowTitle(f"Обновление {APP_NAME}")
         dlg.setMinimumDuration(0)
         dlg.setValue(0)
         dlg.show()
@@ -671,11 +674,8 @@ class VoiceController(QObject):
         self._config = new_cfg
         self._config.save()
 
-        set_language(new_cfg.ui_language)
-        self._tray.retranslate_ui()
         self._hotkeys.update(new_cfg.hotkey, new_cfg.trigger_mode)
         self._floating.set_hotkey_label(format_hotkey(new_cfg.hotkey))
-        self._floating.update()
         self._sync_floating_visibility()
 
         dev_idx = resolve_device_index(new_cfg.input_device, new_cfg.input_device_name)
@@ -694,8 +694,8 @@ class VoiceController(QObject):
         elif remove_models:
             delete_whisper_models()
             self._tray.showMessage(
-                t("toast_models_deleted_title", app=APP_NAME),
-                t("toast_models_deleted_body"),
+                f"{APP_NAME} — модели удалены",
+                "Скачанные модели Whisper удалены с диска. При следующем запуске модель скачается заново.",
                 self._tray.icon(),
                 3500,
             )

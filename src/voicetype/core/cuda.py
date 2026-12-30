@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from voicetype.config import CUDA_LIBS_DIR
-from voicetype.i18n import t
 
 log = logging.getLogger("voicetype.cuda")
 
@@ -119,7 +118,7 @@ def _resolve_pypi_wheel_url(pkg_name: str) -> str:
         if fn.endswith(".whl") and "win_amd64" in fn:
             return str(item["url"])
 
-    raise RuntimeError(f"Windows wheel not found for {pkg_name} on PyPI")
+    raise RuntimeError(f"Не найден Windows-пакет для {pkg_name} на PyPI")
 
 
 def _download_and_extract_dlls(
@@ -152,7 +151,7 @@ def _download_and_extract_dlls(
                             on_status(f"{label} {pct}%")
 
         if on_status:
-            on_status(t("status_extracting_cuda", label=label))
+            on_status(f"Распаковка {label}...")
 
         with zipfile.ZipFile(tmp_whl, "r") as zf:
             for member in zf.namelist():
@@ -180,7 +179,7 @@ def ensure_cuda_runtime_dlls(
         for idx, pkg in enumerate(_CUDA_PYPI_PACKAGES, start=1):
             label = f"CUDA {idx}/{len(_CUDA_PYPI_PACKAGES)}"
             if on_status:
-                on_status(t("status_preparing_cuda", label=label))
+                on_status(f"Подготовка {label}...")
             url = _resolve_pypi_wheel_url(pkg)
             log.info("Downloading %s from %s", pkg, url)
             _download_and_extract_dlls(url, CUDA_LIBS_DIR, label, on_status=on_status)

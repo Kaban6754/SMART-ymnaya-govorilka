@@ -9,8 +9,6 @@ from typing import Callable, Optional, Set
 
 from pynput import keyboard
 
-from voicetype.i18n import t
-
 # Mapping from pynput Key enum to stable canonical token names
 _SPECIAL_KEY_MAP = {
     keyboard.Key.ctrl: "ctrl",
@@ -86,28 +84,25 @@ _VK_PUNCT_MAP = {
 
 _MODIFIER_TOKENS = {"ctrl", "ctrl_l", "ctrl_r", "alt", "alt_l", "alt_r", "shift", "shift_l", "shift_r", "win"}
 
-_DISPLAY_KEY_I18N = {
-    "ctrl_l": "key_ctrl_l",
-    "ctrl_r": "key_ctrl_r",
-    "alt_l": "key_alt_l",
-    "alt_r": "key_alt_r",
-    "shift_l": "key_shift_l",
-    "shift_r": "key_shift_r",
-    "space": "key_space",
-    "up": "key_up",
-    "down": "key_down",
-    "left": "key_left",
-    "right": "key_right",
-}
-
 _DISPLAY_NAMES = {
     "ctrl": "Ctrl",
+    "ctrl_l": "Левый Ctrl",
+    "ctrl_r": "Правый Ctrl",
     "alt": "Alt",
+    "alt_l": "Левый Alt",
+    "alt_r": "Правый Alt",
     "shift": "Shift",
+    "shift_l": "Левый Shift",
+    "shift_r": "Правый Shift",
     "win": "Win",
+    "space": "Пробел",
     "tab": "Tab",
     "enter": "Enter",
     "backspace": "Backspace",
+    "up": "Вверх",
+    "down": "Вниз",
+    "left": "Влево",
+    "right": "Вправо",
     "caps_lock": "Caps Lock",
     "esc": "Esc",
     "insert": "Insert",
@@ -115,7 +110,7 @@ _DISPLAY_NAMES = {
     "pause": "Pause",
     "scroll_lock": "Scroll Lock",
     "print_screen": "Print Screen",
-    "`": "~ (`)",
+    "`": "~ (Ё)",
 }
 
 
@@ -176,13 +171,10 @@ def parse_hotkey(hotkey_str: str) -> Set[str]:
 def format_hotkey(hotkey_str: str) -> str:
     parts = [p.strip().lower() for p in hotkey_str.split("+") if p.strip()]
     if not parts:
-        return t("key_not_set")
+        return "Не задана"
     order = {"ctrl": 0, "ctrl_l": 0, "ctrl_r": 0, "alt": 1, "alt_l": 1, "alt_r": 1, "shift": 2, "shift_l": 2, "shift_r": 2, "win": 3}
-    parts.sort(key=lambda k: (order.get(k, 10), k))
-    pretty = [
-        t(_DISPLAY_KEY_I18N[p]) if p in _DISPLAY_KEY_I18N else _DISPLAY_NAMES.get(p, p.upper())
-        for p in parts
-    ]
+    parts.sort(key=lambda t: (order.get(t, 10), t))
+    pretty = [_DISPLAY_NAMES.get(p, p.upper()) for p in parts]
     return " + ".join(pretty)
 
 

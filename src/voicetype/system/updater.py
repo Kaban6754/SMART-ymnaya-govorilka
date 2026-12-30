@@ -16,8 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from voicetype.i18n import t
-
 log = logging.getLogger("voicetype.updater")
 
 
@@ -124,14 +122,13 @@ def check_git_update(project_dir: Path, repo: str, current_version: str) -> Opti
     notes = (log_res.stdout or "").strip()
 
     # Try reading APP_VERSION from FETCH_HEAD
-    commits_tag = t("git_commits_suffix", n=behind)
-    remote_ver = f"{current_version} ({commits_tag})"
+    remote_ver = f"{current_version} (+{behind} комм.)"
     ver_res = _run_git(project_dir, ["show", "FETCH_HEAD:src/voicetype/__init__.py"], timeout=5)
     if ver_res.returncode == 0:
         m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', ver_res.stdout)
         if m:
             cand = m.group(1).strip()
-            remote_ver = cand if cand != current_version else f"{cand} ({commits_tag})"
+            remote_ver = cand if cand != current_version else f"{cand} (+{behind} комм.)"
 
     return UpdateInfo(
         kind="git",
@@ -157,7 +154,7 @@ def apply_git_update_and_restart(
             on_progress(25)
         pull = _run_git(project_dir, ["pull", "--ff-only", "origin", "main"], timeout=30)
         if pull.returncode != 0:
-            raise RuntimeError(pull.stderr.strip() or t("err_git_pull_failed"))
+            raise RuntimeError(pull.stderr.strip() or "Не удалось выполнить git pull (--ff-only)")
     if on_progress:
         on_progress(100)
 
@@ -197,7 +194,7 @@ def _check_release_via_redirect(repo: str, current_version: str) -> Optional[Upd
     if not latest_ver or not is_newer_version(latest_ver, current_version):
         return None
 
-    asset_name = "VoiceType_Setup.exe"
+    asset_name = "SMARTYmnayaGovorilka_Setup.exe"
     download_url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
     size_bytes = 0
     try:
@@ -269,7 +266,7 @@ def check_for_update(
     chosen = None
     for asset in assets:
         name = str(asset.get("name") or "")
-        if name.lower() == "voicetype_setup.exe":
+        if name.lower() == "smartymnayagovorilka_setup.exe":
             chosen = asset
             break
     if chosen is None:
@@ -311,7 +308,7 @@ def download_and_launch_installer(
         return None
 
     safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", info.version)
-    dest = Path(tempfile.gettempdir()) / f"VoiceType_Setup_{safe_ver}.exe"
+    dest = Path(tempfile.gettempdir()) / f"SMARTYmnayaGovorilka_Setup_{safe_ver}.exe"
 
     req = urllib.request.Request(
         info.download_url,

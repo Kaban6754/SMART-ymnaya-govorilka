@@ -29,4 +29,4 @@ git tag -f "v%NEW_VER%"
 git push -f origin "v%NEW_VER%"
 if errorlevel 1 exit /b 1
 echo.
-echo Готово! GitHub Actions автоматически соберёт и опубликует публичный релиз VoiceType_Setup.exe v%NEW_VER%.
+echo Готово! GitHub Actions автоматически соберёт и опубликует публичный релиз SMARTYmnayaGovorilka_Setup.exe v%NEW_VER%.

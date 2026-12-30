@@ -95,27 +95,13 @@ def _is_unused_binary(entry) -> bool:
     )
 
 
-_KEEP_QT_LANGS = (
-    "_en.qm",
-    "_ru.qm",
-    "_uk.qm",
-    "_es.qm",
-    "_de.qm",
-    "_fr.qm",
-    "_pt_br.qm",
-    "_zh_cn.qm",
-    "_ja.qm",
-    "_tr.qm",
-)
-
-
 def _is_unused_data(entry) -> bool:
     dest = str(entry[0]).replace("/", "\\").lower()
     name = Path(dest).name.lower()
     if _is_unused_binary(entry):
         return True
     if "\\pyside6\\translations\\" in dest and name.endswith(".qm"):
-        return not any(name.endswith(sfx) for sfx in _KEEP_QT_LANGS)
+        return not (name.endswith("_ru.qm") or name.endswith("_en.qm"))
     return False
 
 
@@ -129,7 +115,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="VoiceType",
+    name="SMARTYmnayaGovorilka",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -150,5 +136,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="VoiceType",
+    name="SMARTYmnayaGovorilka",
 )

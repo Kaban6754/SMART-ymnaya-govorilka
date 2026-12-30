@@ -1,4 +1,4 @@
-name: Build & Release VoiceType Installer
+name: Build & Release SMART ymnaya govorilka Installer
 
 on:
   push:
@@ -87,12 +87,12 @@ jobs:
           Remove-Item "$PWD\installer_check.txt" -ErrorAction SilentlyContinue
           [System.IO.File]::WriteAllText("$PWD\packaging\setup.iss", $iss, (New-Object System.Text.UTF8Encoding($true)))
 
-      - name: Generate icon & build VoiceType.exe
+      - name: Generate icon & build SMARTYmnayaGovorilka.exe
         run: |
           python packaging\make_icon.py
           pyinstaller --noconfirm --clean packaging\pyinstaller.spec
 
-      - name: Compile VoiceType_Setup.exe with Inno Setup
+      - name: Compile SMARTYmnayaGovorilka_Setup.exe with Inno Setup
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -108,9 +108,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: VoiceType ${{ steps.meta.outputs.tag }}
+          name: SMART ymnaya govorilka ${{ steps.meta.outputs.tag }}
           draft: false
           prerelease: false
           make_latest: "true"
-          files: setup\VoiceType_Setup.exe
+          files: setup\SMARTYmnayaGovorilka_Setup.exe
           generate_release_notes: true
