@@ -11,6 +11,10 @@
 
 **WINDOWS 10/11** · **RU / EN** · **AMD / NVIDIA / INTEL** · **LOCAL WHISPER**
 
+### [⬇ Скачать SMART v1.4.8 для Windows](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe)
+
+[Релиз и SHA-256](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/tag/v1.4.8) · 91,1 МБ · 32 теста прошли в GitHub Actions.
+
 [Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Участники](#участники)
 
 </div>
@@ -42,7 +46,11 @@
 
 ## Быстрый старт
 
-**Сейчас доступна исходная Windows-версия.**
+**Рекомендуемый вариант — [готовый установщик Windows v1.4.8](https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/v1.4.8/SMARTYmnayaGovorilka_Setup.exe).**
+
+Запусти `SMARTYmnayaGovorilka_Setup.exe`, выбери папку установки и открой SMART. Выбор модели и загрузка runtime при первом запуске происходят в приложении.
+
+**Запуск из исходников** (альтернативный способ):
 
 1. Установи Python 3.11+ и скачай исходники этого форка.
 2. Запусти `scripts/install_dev.bat` для подготовки окружения.
@@ -70,7 +78,7 @@
 
 ## Приватность
 
-Аудио распознаётся локально. Vulkan использует временный WAV, автоматически удаляемый после распознавания. [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) загружается с проверкой SHA-256. Автообновление отключено, пока у форка не появятся собственные релизы. Исходная установка VoiceType и её настройки не меняются.
+Аудио распознаётся локально. Vulkan использует временный WAV, автоматически удаляемый после распознавания. [Whisper.cpp Vulkan runtime](https://github.com/lemonade-sdk/whisper.cpp-rocm/releases/tag/v1.8.4) загружается с проверкой SHA-256. Установщик релиза проверяет обновления в репозитории SMART; исходная версия без сборки использует отключённый автообновитель. Исходная установка VoiceType и её настройки не меняются.
 
 ## Участники
 
