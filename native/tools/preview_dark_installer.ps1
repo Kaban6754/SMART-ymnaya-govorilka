@@ -17,11 +17,24 @@ public static class SetupPreview {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder s,int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hwnd,EnumProc proc,IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
     delegate bool EnumProc(IntPtr hwnd,IntPtr lParam);
     public static string Text(IntPtr hwnd) {var s=new StringBuilder(512);GetWindowText(hwnd,s,s.Capacity);return s.ToString();}
+    public static string Class(IntPtr hwnd){var s=new StringBuilder(128);GetClassName(hwnd,s,s.Capacity);return s.ToString();}
+    public static IntPtr FindWizard() {
+        IntPtr found=FindWindow("TWizardForm",null);
+        if(found!=IntPtr.Zero && IsWindowVisible(found)) return found;
+        EnumWindows((h,p)=>{var text=Text(h);var cls=Class(h);if(IsWindowVisible(h)&&text.IndexOf("SMART",StringComparison.OrdinalIgnoreCase)>=0&&cls.IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0){found=h;return false;}return true;},IntPtr.Zero);
+        return found;
+    }
+    public static string DescribeInstallerWindows() {
+        var list=new List<string>();
+        EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);var n=Text(h);var c=Class(h);if(IsWindowVisible(h)&&(n.IndexOf("SMART",StringComparison.OrdinalIgnoreCase)>=0||c.IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0||c.IndexOf("Setup",StringComparison.OrdinalIgnoreCase)>=0))list.Add(id+" "+c+" "+n);return true;},IntPtr.Zero);
+        return string.Join(" | ",list);
+    }
     public static IntPtr Button(IntPtr root,string word) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(root,(h,p)=>{var s=new StringBuilder(128);GetClassName(h,s,s.Capacity);var n=Text(h).Replace("&","");
@@ -32,7 +45,8 @@ public static class SetupPreview {
 '@
 New-Item -ItemType Directory -Force $Output | Out-Null
 $previewDest=Join-Path $env:RUNNER_TEMP 'smart-preview-never-install'
-$p=Start-Process -FilePath $Setup -ArgumentList "/LANG=$Language /DIR=`"$previewDest`" /NORESTART" -PassThru
+$previewLog=Join-Path $env:RUNNER_TEMP "smart-dark-preview-$Language.log"
+$p=Start-Process -FilePath $Setup -ArgumentList "/LANG=$Language /DIR=`"$previewDest`" /NORESTART /LOG=`"$previewLog`"" -PassThru
 $hwnd=[IntPtr]::Zero
 [uint32]$windowPid=0
 function Capture([IntPtr]$h,[string]$file) {
@@ -65,12 +79,12 @@ function Capture([IntPtr]$h,[string]$file) {
 }
 try {
     for($i=0;$i -lt 100;$i++){
-        $hwnd=[SetupPreview]::FindWindow('TWizardForm',$null)
+        $hwnd=[SetupPreview]::FindWizard()
         if($hwnd -ne [IntPtr]::Zero){break}
         if($p.HasExited){throw "Installer exited early: $($p.ExitCode)"}
         Start-Sleep -Milliseconds 200
     }
-    if($hwnd -eq [IntPtr]::Zero){throw 'Installer wizard not found'}
+    if($hwnd -eq [IntPtr]::Zero){Write-Host ([SetupPreview]::DescribeInstallerWindows()); if(Test-Path $previewLog){Get-Content $previewLog -Tail 30}; throw 'Installer wizard not found'}
     if([SetupPreview]::Text($hwnd) -notmatch 'SMART'){throw 'Not SMART installer window'}
     [SetupPreview]::GetWindowThreadProcessId($hwnd,[ref]$windowPid)|Out-Null
     Capture $hwnd (Join-Path $Output "$Language-welcome.png")
