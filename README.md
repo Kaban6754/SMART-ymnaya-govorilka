@@ -82,7 +82,7 @@
 
 ## Участники
 
-- **[Kaban6754](https://github.com/Kaban6754)** — идея SMART и направление проекта.
+- **[Kaban6754](https://github.com/Kaban6754)** — **Lead Developer & Prompt Engineer**. Создатель SMART, определяет концепцию, архитектуру, функциональность и направление разработки.
 - **Щебень (AI)** — дизайн панели, режим RU/EN по раскладке, GPU Vulkan, тесты и оформление.
 - **[Fobrog](https://github.com/Fobrog)** — автор оригинального [VoiceType](https://github.com/Fobrog/VoiceType), на основе которого создан этот форк.
 
