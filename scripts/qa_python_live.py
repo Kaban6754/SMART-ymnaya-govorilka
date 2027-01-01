@@ -30,10 +30,55 @@ def wait(predicate, seconds):
         time.sleep(.025)
     return False
 
+# Match the same selectable microphone list as the installed app. Driver Pack 46
+# also calls its render endpoints "CABLE In 16 Ch" and "Speakers", rather than
+# "CABLE Input". Confirm actual signal routing instead of trusting a label alone.
+from voicetype.core.audio import list_input_devices
 devices = sd.query_devices()
-mic = next(i for i, d in enumerate(devices) if d["max_input_channels"] and "cable output" in d["name"].lower())
-output = next(i for i, d in enumerate(devices) if d["max_output_channels"] and "cable input" in d["name"].lower())
-print("Virtual devices:", mic, output, devices[mic], devices[output], flush=True)
+print("PortAudio devices:", devices, flush=True)
+mics = [d.index for d in list_input_devices() if "cable output" in d.name.casefold()]
+outputs = [i for i, d in enumerate(devices)
+           if d["max_output_channels"] and (
+               "cable in" in d["name"].casefold()
+               or ("speakers" in d["name"].casefold()
+                   and ("vb-audio" in d["name"].casefold() or "virtual cable" in d["name"].casefold())))]
+assert mics and outputs, f"Missing virtual audio endpoints: capture={mics}, render={outputs}"
+
+def probe_route(mic_index, output_index):
+    input_rate = int(devices[mic_index]["default_samplerate"])
+    rate = int(devices[output_index]["default_samplerate"])
+    channels = min(2, int(devices[output_index]["max_output_channels"]))
+    chunks = []
+    signal = (.2 * np.sin(2*np.pi*997*np.arange(rate)/rate)).astype(np.float32)
+    signal = np.repeat(signal[:, None], channels, axis=1)
+    try:
+        with sd.InputStream(device=mic_index, channels=1, samplerate=input_rate,
+                            dtype="float32", callback=lambda data, *_: chunks.append(data[:, 0].copy())):
+            time.sleep(.25)
+            sd.play(signal, rate, device=output_index, blocking=True)
+            time.sleep(.3)
+        samples = np.concatenate(chunks) if chunks else np.zeros(0)
+        if samples.size < input_rate // 4:
+            return False
+        # The test signal must reach the capture endpoint (not an unrelated speaker).
+        n = len(samples)
+        frequencies = np.fft.rfftfreq(n, 1/input_rate)
+        spectrum = np.abs(np.fft.rfft(samples * np.hanning(n)))
+        peak = frequencies[int(np.argmax(spectrum))]
+        rms = float(np.sqrt(np.mean(samples**2)))
+        print("Route probe:", mic_index, output_index, "Hz", peak, "RMS", rms, flush=True)
+        return abs(peak-997) < 10 and rms > .002
+    except Exception as exc:
+        print("Route probe failed:", mic_index, output_index, repr(exc), flush=True)
+        return False
+
+pair = next(((mi, oi) for mi in mics
+             for oi in sorted(outputs, key=lambda i: (devices[i]["hostapi"] != devices[mi]["hostapi"],
+                                                      "cable in" not in devices[i]["name"].casefold()))
+             if probe_route(mi, oi)), None)
+assert pair is not None, "No verified virtual audio loopback route"
+mic, output = pair
+print("Verified virtual devices:", mic, output, devices[mic], devices[output], flush=True)
 hwnd = win32gui.CreateWindowEx(0, "EDIT", "", win32con.WS_POPUP | win32con.WS_VISIBLE | win32con.WS_BORDER | win32con.ES_MULTILINE,100,100,650,300,0,0,win32api.GetModuleHandle(None),None)
 
 def state(name):
