@@ -12,7 +12,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from voicetype.config import IS_FROZEN, MODELS_DIR
+from voicetype.config import IS_FROZEN, MODELS_DIR, APP_DIR
+from voicetype.core.tinyasr import TinyASRWorker, prepare_audio
 from voicetype.core.vulkan import VulkanWhisper, vulkan_available
 from voicetype.core.cuda import (
     ensure_cuda_runtime_dlls,
@@ -166,6 +167,8 @@ class WhisperTranscriber:
             return f"{self._model_size} • Спит (VRAM свободна)"
         if not self._active_device:
             return "Не загружена"
+        if isinstance(self._model, TinyASRWorker):
+            return "Telegram TinyASR • CPU"
         if isinstance(self._model, VulkanWhisper):
             dev = "GPU (Vulkan)" if self._model.active_gpu else "CPU (whisper.cpp fallback)"
             return f"{self._model_size} • {dev} (Q5)"
@@ -177,7 +180,9 @@ class WhisperTranscriber:
         with self._lock:
             if self._model is None or self._loading or self._active_transcriptions > 0:
                 return False
-            self._model = None
+            old, self._model = self._model, None
+        if isinstance(old, TinyASRWorker):
+            old.close()
         gc.collect()
         log.info("Whisper model unloaded from VRAM/RAM")
         return True
@@ -222,7 +227,7 @@ class WhisperTranscriber:
                 if (
                     self._model is not None
                     and self._model_size == model_size
-                    and (device == "auto" or device == self._active_device)
+                    and (model_size == "tinyasr" or device == "auto" or device == self._active_device)
                 ):
                     return self.backend_label
 
@@ -235,7 +240,9 @@ class WhisperTranscriber:
                     self._loading = True
                     self._last_load_error = None
                     self._load_event.clear()
-                    self._model = None
+                    old, self._model = self._model, None
+                    if isinstance(old, TinyASRWorker):
+                        old.close()
 
             if not wait_existing:
                 break
@@ -244,6 +251,16 @@ class WhisperTranscriber:
 
         try:
             t0 = time.perf_counter()
+            if model_size == "tinyasr":
+                model = TinyASRWorker(APP_DIR)
+                model.warm()
+                with self._lock:
+                    self._model = model
+                    self._model_size = model_size
+                    self._active_device = "cpu"
+                    self._active_compute = "tinyasr"
+                    self._has_loaded_once = True
+                return self.backend_label
             wants_cuda = (device == "cuda") or (device == "auto" and (cuda_available() or nvidia_gpu_present()))
             if wants_cuda and IS_FROZEN and not has_cuda_runtime_dlls():
                 ensure_cuda_runtime_dlls(on_status=on_status)
@@ -311,16 +328,29 @@ class WhisperTranscriber:
         audio: np.ndarray,
         language: str = "auto",
         initial_prompt: str = "",
+        cancel=None,
     ) -> TranscriptionResult:
         """Transcribe 16kHz mono float32 numpy array."""
         audio_sec = audio.shape[0] / 16000.0 if audio.size else 0.0
         if audio_sec < 0.2:
             return TranscriptionResult(text="", language="", elapsed_sec=0.0, audio_sec=audio_sec)
 
-        rms = float(np.sqrt(np.mean(audio * audio)))
-        if rms < 0.0015:
+        if isinstance(self._model, TinyASRWorker):
+            t0 = time.perf_counter()
+            with self._lock:
+                model = self._model
+                self._active_transcriptions += 1
+            try:
+                text, lang = model.recognize(audio, language, cancel)
+                return TranscriptionResult(text, lang, time.perf_counter() - t0, audio_sec)
+            finally:
+                with self._lock:
+                    self._active_transcriptions -= 1
+        audio = prepare_audio(audio)
+        if not audio.size:
             return TranscriptionResult(text="", language="", elapsed_sec=0.0, audio_sec=audio_sec)
 
+        rms = float(np.sqrt(np.mean(audio * audio)))
         t0 = time.perf_counter()
 
         # Run Silero VAD once up-front on CPU (~12ms); skip GPU encoder completely on silence/noise

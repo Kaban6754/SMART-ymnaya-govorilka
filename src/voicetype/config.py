@@ -27,10 +27,11 @@ class AppConfig:
     floating_y: Optional[int] = None
 
     # Speech recognition settings
-    model_size: str = "large-v3-turbo"  # large-v3-turbo, medium, small, base
+    model_size: str = "tinyasr"  # large-v3-turbo, medium, small, base
     device: str = "auto"                # "auto", "cuda", "vulkan", "cpu"
     compute_type: str = "auto"          # "auto", "float16", "int8_float16", "int8"
     language: str = "keyboard_layout"   # RU/EN from target window, or manual/auto
+    priority_language: str = "ru"       # Unknown layout fallback for keyboard mode
     initial_prompt: str = ""            # Optional vocabulary hint (names, terms)
     idle_unload_minutes: int = 5        # Auto-unload from VRAM/RAM after N min idle (0 = never)
 
@@ -44,6 +45,12 @@ class AppConfig:
     trailing_space: bool = False        # Append a space after inserted text
     restore_clipboard: bool = True      # Restore previous clipboard text after paste
     paste_delay_ms: int = 80            # Small delay before Ctrl+V
+
+    # Local 1.5 extras (disabled until explicitly selected)
+    history_enabled: bool = False
+    history_days: int = 7
+    profiles_enabled: bool = False
+    voice_commands: bool = False
 
     # System & updates settings
     autostart: bool = False             # Launch with Windows

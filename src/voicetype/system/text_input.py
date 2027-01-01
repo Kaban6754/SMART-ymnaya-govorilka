@@ -258,7 +258,7 @@ def get_foreground_hwnd() -> int:
 def keyboard_layout_language(layout: int) -> str:
     """Map all English and Russian LANGIDs, including regional variants."""
     primary = int(layout) & 0x03FF
-    return {0x09: "en", 0x19: "ru"}.get(primary, "auto")
+    return {0x09: "en", 0x19: "ru", 0x22: "uk"}.get(primary, "auto")
 
 
 def resolve_dictation_language(configured: str, hwnd: Optional[int]) -> str:
@@ -305,13 +305,14 @@ def inject_text(
     target_hwnd: Optional[int] = None,
     own_hwnds: tuple[int, ...] = (),
     force_restore_target: bool = False,
+    strict_target: bool = False,
 ) -> bool:
     """Insert arbitrary Unicode text into the active input field via clipboard + Ctrl+V.
 
     Works identically under Russian, English, or any other Windows keyboard layout.
     """
     global _restore_generation
-    if not text:
+    if not text or (strict_target and (not target_hwnd or get_foreground_hwnd() != target_hwnd)):
         return False
 
     payload = text + (" " if trailing_space and not text.endswith(" ") else "")
@@ -341,6 +342,11 @@ def inject_text(
     if paste_delay_ms > 0:
         time.sleep(paste_delay_ms / 1000.0)
 
+    if strict_target and get_foreground_hwnd() != target_hwnd:
+        if restore_clipboard and prev_snap[0] != "other":
+            restore_clipboard_snapshot(prev_snap)
+        return False
+
     # Send Ctrl+V using VK_CONTROL + VK_V (layout-independent on Windows)
     _send_inputs(
         [
@@ -353,6 +359,10 @@ def inject_text(
 
     if auto_enter:
         time.sleep(0.06)
+        if strict_target and get_foreground_hwnd() != target_hwnd:
+            if restore_clipboard and prev_snap[0] != "other":
+                restore_clipboard_snapshot(prev_snap)
+            return False
         _send_inputs(
             [
                 _make_key_input(VK_RETURN, key_up=False),
@@ -411,3 +421,105 @@ def set_autostart(enabled: bool, project_dir: Path) -> bool:
         return True
     except Exception:
         return False
+
+
+class GUIThreadInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                *[(name, wintypes.HWND) for name in ("active", "focus", "capture", "menu_owner", "move_size", "caret")],
+                ("rcCaret", wintypes.RECT)]
+
+
+def focus_hwnd(target):
+    if not target:
+        return 0
+    info = GUIThreadInfo()
+    info.cbSize = ctypes.sizeof(info)
+    thread = user32.GetWindowThreadProcessId(target, None)
+    if thread and user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
+        return int(info.focus or 0)
+    return 0
+
+
+def native_password_field(hwnd):
+    return bool(hwnd and get_window_class_name(hwnd).casefold() == "edit"
+                and user32.GetWindowLongW(hwnd, -16) & 0x20)
+
+
+def app_basename(hwnd):
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, pid.value)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        path = ctypes.create_unicode_buffer(size.value)
+        if kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+            return Path(path.value).name
+        return ""
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def voice_command(text: str, target: int) -> bool:
+    """Only explicit built-in commands, never arbitrary shell text."""
+    import subprocess
+    words = text.strip().rstrip(".,!?;:…").casefold().split()
+    if not words or words[0].rstrip(":") not in ("команда", "command"):
+        return False
+    phrase = " ".join(words[1:])
+    commands = {
+        "open calculator": "calc.exe", "launch calculator": "calc.exe",
+        "открой калькулятор": "calc.exe", "запусти калькулятор": "calc.exe",
+        "open notepad": "notepad.exe", "launch notepad": "notepad.exe",
+        "открой блокнот": "notepad.exe", "запусти блокнот": "notepad.exe",
+        "open settings": "settings", "открой настройки": "settings", "открой параметры": "settings",
+        "minimize window": 6, "сверни окно": 6, "maximize window": 3, "разверни окно": 3,
+        "restore window": 9, "восстанови окно": 9,
+    }
+    command = commands.get(phrase)
+    if command is None:
+        return False
+    if not target or target != get_foreground_hwnd():
+        raise RuntimeError("Focus changed; command cancelled")
+    if isinstance(command, int):
+        user32.ShowWindow(target, command)
+    elif command == "settings":
+        os.startfile("ms-settings:")
+    else:
+        subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "System32" / command)])
+    return True
+
+
+def inject_unicode(text, target, focus, *, trailing_space=False, auto_enter=False, cancel=None):
+    """Unicode SendInput; keeps every clipboard format intact."""
+    if not text or not target or not focus:
+        return False
+    def valid():
+        return (not (cancel and cancel.is_set()) and get_foreground_hwnd() == target
+                and focus_hwnd(target) == focus)
+    if not valid():
+        return False
+    _release_held_modifiers()
+    if not valid():
+        return False
+    payload = (text + (" " if trailing_space and not text.endswith(" ") else "")).encode("utf-16-le")
+    import struct
+    items = []
+    for (unit,) in struct.iter_unpack("<H", payload):
+        for flag in (4, 6):
+            entry = INPUT()
+            entry.type = INPUT_KEYBOARD
+            entry.union.ki = KEYBDINPUT(0, unit, flag, 0, 0)
+            items.append(entry)
+    if auto_enter:
+        items.extend([_make_key_input(VK_RETURN), _make_key_input(VK_RETURN, True)])
+    if not valid():
+        return False
+    arr = (INPUT * len(items))(*items)
+    return user32.SendInput(len(arr), arr, ctypes.sizeof(INPUT)) == len(arr)

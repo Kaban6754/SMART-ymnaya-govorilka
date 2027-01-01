@@ -190,11 +190,13 @@ def _check_release_via_redirect(repo: str, current_version: str) -> Optional[Upd
         return None
 
     tag = urllib.request.unquote(m.group(1)).strip()
-    latest_ver = tag.lstrip("vV")
+    if not re.fullmatch(r"(?:v|python-)\d+\.\d+\.\d+(?:\.\d+)?", tag):
+        return None
+    latest_ver = tag.removeprefix("python-").lstrip("vV")
     if not latest_ver or not is_newer_version(latest_ver, current_version):
         return None
 
-    asset_name = "SMARTYmnayaGovorilka_Setup.exe"
+    asset_name = f"SMART-Python-{latest_ver}-setup-win-x64.exe" if tag.startswith("python-") else "SMARTYmnayaGovorilka_Setup.exe"
     download_url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
     size_bytes = 0
     try:
@@ -258,7 +260,9 @@ def check_for_update(
         raise
 
     tag = str(data.get("tag_name") or "").strip()
-    latest_ver = tag.lstrip("vV")
+    if not re.fullmatch(r"(?:v|python-)\d+\.\d+\.\d+(?:\.\d+)?", tag):
+        return None
+    latest_ver = tag.removeprefix("python-").lstrip("vV")
     if not latest_ver or not is_newer_version(latest_ver, current_version):
         return None
 
@@ -269,10 +273,9 @@ def check_for_update(
         if name.lower() == "smartymnayagovorilka_setup.exe":
             chosen = asset
             break
-    if chosen is None:
+    if chosen is None and tag.startswith("python-"):
         for asset in assets:
-            name = str(asset.get("name") or "")
-            if name.lower().endswith(".exe"):
+            if str(asset.get("name", "")).lower() == f"smart-python-{latest_ver}-setup-win-x64.exe":
                 chosen = asset
                 break
     if chosen is None:

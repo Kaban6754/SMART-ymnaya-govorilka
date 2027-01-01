@@ -6,7 +6,7 @@
 ;  - Full clean uninstaller (removes models, CUDA libs, config, logs, shortcuts)
 
 #define MyAppName "SMART ymnaya govorilka"
-#define MyAppVersion "1.4.8"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "SMART ymnaya govorilka (based on Fobrog/VoiceType)"
 #define MyAppExeName "SMARTYmnayaGovorilka.exe"
 
@@ -21,13 +21,13 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\setup
-OutputBaseFilename=SMARTYmnayaGovorilka_Setup
+OutputBaseFilename=SMART-Python-1.5.0-setup-win-x64
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} — голосовой ввод текста
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark includetitlebar hidebevels
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
@@ -52,12 +52,10 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: au
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Запустить {#MyAppName} сейчас"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--restarting"; Flags: nowait skipifnotsilent
+; No automatic launch in silent installer tests.
 
 [UninstallDelete]
 Type: files; Name: "{app}\voicetype.log"
-Type: files; Name: "{app}\config.json"
-Type: files; Name: "{app}\config.tmp"
 
 [Code]
 var
@@ -80,72 +78,6 @@ begin
   end;
 end;
 
-procedure InitializeWizard();
-var
-  TopPos: Integer;
-begin
-  HasNvidiaGpu := DetectNvidiaGpu();
-
-  HardwarePage := CreateCustomPage(
-    wpSelectDir,
-    'Режим распознавания речи',
-    'Выберите, на чём будет работать нейросеть Whisper на этом компьютере.'
-  );
-
-  DetectLabel := TNewStaticText.Create(HardwarePage);
-  DetectLabel.Parent := HardwarePage.Surface;
-  DetectLabel.Left := 0;
-  DetectLabel.Top := 0;
-  DetectLabel.Width := HardwarePage.SurfaceWidth;
-  DetectLabel.AutoSize := True;
-  DetectLabel.WordWrap := True;
-  DetectLabel.Font.Style := [fsBold];
-  if HasNvidiaGpu then
-    DetectLabel.Caption := 'Обнаружена видеокарта NVIDIA — рекомендуем режим GPU (быстрее и точнее).'
-  else
-    DetectLabel.Caption := 'Видеокарта NVIDIA не обнаружена — рекомендуем режим CPU (работает на любом ПК).';
-
-  TopPos := DetectLabel.Top + DetectLabel.Height + 18;
-
-  RadioNvidia := TNewRadioButton.Create(HardwarePage);
-  RadioNvidia.Parent := HardwarePage.Surface;
-  RadioNvidia.Left := 0;
-  RadioNvidia.Top := TopPos;
-  RadioNvidia.Width := HardwarePage.SurfaceWidth;
-  RadioNvidia.Caption := 'Видеокарта NVIDIA (GPU CUDA) — максимальная скорость и точность';
-  RadioNvidia.Font.Style := [fsBold];
-  RadioNvidia.Checked := HasNvidiaGpu;
-
-  RadioNvidiaDesc := TNewStaticText.Create(HardwarePage);
-  RadioNvidiaDesc.Parent := HardwarePage.Surface;
-  RadioNvidiaDesc.Left := 20;
-  RadioNvidiaDesc.Top := RadioNvidia.Top + RadioNvidia.Height + 4;
-  RadioNvidiaDesc.Width := HardwarePage.SurfaceWidth - 20;
-  RadioNvidiaDesc.AutoSize := True;
-  RadioNvidiaDesc.WordWrap := True;
-  RadioNvidiaDesc.Caption := 'При первом запуске автоматически скачаются библиотеки CUDA (~1.2 ГБ) и модель large-v3-turbo (~1.5 ГБ) прямо в папку программы.';
-
-  TopPos := RadioNvidiaDesc.Top + RadioNvidiaDesc.Height + 18;
-
-  RadioCpu := TNewRadioButton.Create(HardwarePage);
-  RadioCpu.Parent := HardwarePage.Surface;
-  RadioCpu.Left := 0;
-  RadioCpu.Top := TopPos;
-  RadioCpu.Width := HardwarePage.SurfaceWidth;
-  RadioCpu.Caption := 'AMD / Intel / CPU — автоматический выбор';
-  RadioCpu.Font.Style := [fsBold];
-  RadioCpu.Checked := not HasNvidiaGpu;
-
-  RadioCpuDesc := TNewStaticText.Create(HardwarePage);
-  RadioCpuDesc.Parent := HardwarePage.Surface;
-  RadioCpuDesc.Left := 20;
-  RadioCpuDesc.Top := RadioCpu.Top + RadioCpu.Height + 4;
-  RadioCpuDesc.Width := HardwarePage.SurfaceWidth - 20;
-  RadioCpuDesc.AutoSize := True;
-  RadioCpuDesc.WordWrap := True;
-  RadioCpuDesc.Caption := 'Vulkan на совместимой видеокарте, CPU при необходимости. При первом запуске скачивается модель small.';
-end;
-
 procedure WriteInitialConfig();
 var
   CfgPath: String;
@@ -155,16 +87,8 @@ begin
   if FileExists(CfgPath) then
     Exit;
 
-  if RadioNvidia.Checked then
-  begin
-    DeviceVal := 'cuda';
-    ModelVal := 'large-v3-turbo';
-  end
-  else
-  begin
-    DeviceVal := 'auto';
-    ModelVal := 'small';
-  end;
+  DeviceVal := 'cpu';
+  ModelVal := 'tinyasr';
 
   if WizardIsTaskSelected('autostart') then
     AutostartVal := 'true'

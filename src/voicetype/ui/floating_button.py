@@ -332,7 +332,7 @@ class FloatingMicButton(QWidget):
         elif self._state in (self.STATE_LOADING, self.STATE_TRANSCRIBING):
             title_text = self._status_text or ("Запуск модели" if self._state == self.STATE_LOADING else "Распознаю")
             self._text(p, title, title_text.rstrip("."), "#F5F5F5", 10, True)
-            label = "Whisper  ·  " + self._language.upper() if self._state == self.STATE_TRANSCRIBING else "Подготовка Whisper"
+            label = "Распознаю  ·  " + self._language.upper() if self._state == self.STATE_TRANSCRIBING else "Подготовка модели"
             self._text(p, lower, label, "#A8A8AC", 8)
         elif self._state == self.STATE_DONE:
             self._text(p, title, self._status_text or "Готово", "#F5F5F5", 10, True)

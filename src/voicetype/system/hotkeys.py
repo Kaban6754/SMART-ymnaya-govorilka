@@ -5,9 +5,10 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+import time
 from typing import Callable, Optional, Set
 
-from pynput import keyboard
+from pynput import keyboard, mouse
 
 # Mapping from pynput Key enum to stable canonical token names
 _SPECIAL_KEY_MAP = {
@@ -126,11 +127,15 @@ _TOKEN_TO_VK = {
     "shift_r": 0xA1,
     "win": 0x5B,
     "space": 0x20,
+    "mouse_x1": 0x05,
+    "mouse_x2": 0x06,
 }
 
 
 def key_to_token(key) -> Optional[str]:
     """Normalize a pynput key event to a layout-independent canonical string token."""
+    if isinstance(key, str):
+        return key
     if key in _SPECIAL_KEY_MAP:
         return _SPECIAL_KEY_MAP[key]
 
@@ -235,6 +240,8 @@ class GlobalHotkeyManager:
         self._active: bool = False
         self._paused: bool = False
         self._listener: Optional[keyboard.Listener] = None
+        self._mouse_listener = None
+        self._last_tap = 0.0
 
     def update(self, hotkey: str, mode: str) -> None:
         with self._lock:
@@ -243,6 +250,7 @@ class GlobalHotkeyManager:
             self._pressed.clear()
             self._token_vks.clear()
             self._active = False
+            self._last_tap = 0.0
 
     def set_paused(self, paused: bool) -> None:
         with self._lock:
@@ -250,6 +258,7 @@ class GlobalHotkeyManager:
             self._pressed.clear()
             self._token_vks.clear()
             self._active = False
+            self._last_tap = 0.0
 
     def start(self) -> None:
         if self._listener is not None:
@@ -260,8 +269,18 @@ class GlobalHotkeyManager:
         )
         self._listener.daemon = True
         self._listener.start()
+        def mouse_click(x, y, button, pressed):
+            tok = {"x1": "mouse_x1", "x2": "mouse_x2"}.get(getattr(button, "name", ""))
+            if tok:
+                (self._handle_press if pressed else self._handle_release)(tok)
+        self._mouse_listener = mouse.Listener(on_click=mouse_click)
+        self._mouse_listener.daemon = True
+        self._mouse_listener.start()
 
     def stop(self) -> None:
+        if self._mouse_listener is not None:
+            self._mouse_listener.stop()
+            self._mouse_listener = None
         if self._listener is not None:
             try:
                 self._listener.stop()
@@ -298,7 +317,14 @@ class GlobalHotkeyManager:
         with self._lock:
             if self._paused:
                 return
+            if token == "esc" and token not in self._target:
+                self._last_tap = 0.0
+                if self._on_cancel:
+                    self._on_cancel()
+                return
             self._prune_stale_keys()
+            if token in self._pressed:
+                return
             self._pressed.add(token)
             if vk is not None:
                 self._token_vks[token] = int(vk)
@@ -306,6 +332,13 @@ class GlobalHotkeyManager:
                 self._active = True
                 if self._mode == "hold":
                     fire_start = True
+                elif self._mode == "double_tap":
+                    now = time.monotonic()
+                    if self._last_tap and now - self._last_tap <= 0.45:
+                        self._last_tap = 0.0
+                        fire_toggle = True
+                    else:
+                        self._last_tap = now
                 else:
                     fire_toggle = True
             elif (

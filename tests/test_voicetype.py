@@ -387,6 +387,13 @@ class TestUI(unittest.TestCase):
         tray.set_unload_enabled(False)
         tray.set_unload_enabled(True)
         tray.update_history(["Первая фраза", "Вторая фраза"])
+        tray.setContextMenu(None)
+        tray._menu.close()
+        tray._menu.deleteLater()
+        tray.hide()
+        tray.deleteLater()
+        dlg.deleteLater()
+        _QT_APP.processEvents()
 
 
 class TestUpdaterAndUninstall(unittest.TestCase):

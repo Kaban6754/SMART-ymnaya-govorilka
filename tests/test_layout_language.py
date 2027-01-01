@@ -10,7 +10,7 @@ from voicetype.system.text_input import keyboard_layout_language, resolve_dictat
 
 class TestLayoutLanguage(unittest.TestCase):
     def test_primary_language_bits(self):
-        for hkl, expected in ((0x04090409, "en"), (0x08090809, "en"), (0x04190419, "ru"), (0x04070407, "auto"), (0, "auto")):
+        for hkl, expected in ((0x04090409, "en"), (0x08090809, "en"), (0x04190419, "ru"), (0x04220422, "uk"), (0x04070407, "auto"), (0, "auto")):
             with self.subTest(hkl=hkl):
                 self.assertEqual(keyboard_layout_language(hkl), expected)
 

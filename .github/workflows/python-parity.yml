@@ -1,0 +1,133 @@
+name: Python 1.5.0 parity candidate
+on:
+  push:
+    branches: [feature/python-1.5.0-parity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Dependencies
+        run: python -m pip install faster-whisper sounddevice numpy PySide6-Essentials pywin32 pynput pyinstaller pillow
+      - name: Exact released TinyASR helper and models
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'rust-150.zip'
+          Invoke-WebRequest 'https://github.com/Kaban6754/SMART-ymnaya-govorilka/releases/download/rust-1.5.0/SMART-1.5.0.0-rust-win-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '08aa14546c38cf8864a0ae88c84ef8534322c42e017b8e88d53f78a8cf34b352') {throw 'TinyASR bundle checksum mismatch'}
+          $native = Join-Path $env:RUNNER_TEMP 'tinyasr'
+          Expand-Archive $zip $native
+          Copy-Item "$native\models" . -Recurse
+          Copy-Item "$native\tinyasr_runtime" . -Recurse
+          Copy-Item "$native\licenses" . -Recurse
+          $en=Join-Path $env:RUNNER_TEMP 'smart-public-en.wav'
+          $ru=Join-Path $env:RUNNER_TEMP 'smart-public-ru.wav'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav' -OutFile $en
+          Invoke-WebRequest 'https://huggingface.co/spaces/k2-fsa/automatic-speech-recognition/resolve/main/test_wavs/russian/test.wav' -OutFile $ru
+          if ((Get-FileHash $en -Algorithm SHA256).Hash.ToLowerInvariant() -ne '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') {throw 'English fixture hash mismatch'}
+          if ((Get-FileHash $ru -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd6e768803b3bc3afcb08326677f3bb872c9beeed29af40d3579bcc14e74484f8') {throw 'Russian fixture hash mismatch'}
+          "SMART_TEST_ASSETS=$PWD" >> $env:GITHUB_ENV
+          "SMART_TEST_EN_WAV=$en" >> $env:GITHUB_ENV
+          "SMART_TEST_RU_WAV=$ru" >> $env:GITHUB_ENV
+      - name: Unit tests and actual TinyASR recognition
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -X faulthandler -m unittest discover -s tests -v
+      - name: Build Python GUI and stage verified assets
+        shell: pwsh
+        run: |
+          python packaging/make_icon.py
+          if ($LASTEXITCODE) {throw 'Icon generation failed'}
+          pyinstaller --noconfirm --clean packaging/pyinstaller.spec
+          if ($LASTEXITCODE) {throw 'PyInstaller failed'}
+          $stage = Join-Path $PWD 'dist\SMARTYmnayaGovorilka'
+          foreach ($dir in @('models','tinyasr_runtime','licenses')) {Copy-Item $dir $stage -Recurse}
+          $capture=Join-Path $PWD 'python-screens'
+          $proc=Start-Process -FilePath "$stage\SMARTYmnayaGovorilka.exe" -ArgumentList @('--self-test',"--capture-dir=$capture") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {throw "Packaged GUI self-test failed: $($proc.ExitCode)"}
+          if ((Get-ChildItem $capture -Filter '*.png').Count -ne 4) {throw 'Missing UI captures'}
+          Remove-Item "$stage\voicetype.log" -ErrorAction SilentlyContinue
+      - name: Build installer and portable ZIP
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {choco install innosetup -y; if ($LASTEXITCODE) {throw 'Inno install failed'}}
+          & $iscc packaging/setup.iss
+          if ($LASTEXITCODE) {throw 'Installer compilation failed'}
+          Compress-Archive 'dist\SMARTYmnayaGovorilka\*' 'setup\SMART-Python-1.5.0-portable-win-x64.zip'
+          Get-ChildItem setup -File | ForEach-Object {"$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"} | Set-Content setup/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-1.5.0-candidate
+          path: setup/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-1.5.0-ui
+          path: python-screens/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-1.5.0-fixtures
+          path: |
+            ${{ env.SMART_TEST_EN_WAV }}
+            ${{ env.SMART_TEST_RU_WAV }}
+  live-windows:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      SMART_VM_QA: '1'
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-1.5.0-candidate
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-1.5.0-fixtures
+          path: fixtures
+      - name: Install candidate in disposable VM
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'smart-python'
+          $p=Start-Process -FilePath 'candidate\SMART-Python-1.5.0-setup-win-x64.exe' -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=','/LANG=english',"/DIR=$dir") -PassThru -Wait
+          if ($p.ExitCode -ne 0) {throw "Installation failed: $($p.ExitCode)"}
+          if (!(Test-Path "$dir\SMARTYmnayaGovorilka.exe")) {throw 'Installed EXE missing'}
+          "SMART_PYTHON_INSTALL=$dir" >> $env:GITHUB_ENV
+          "SMART_TEST_EN_WAV=$PWD\fixtures\smart-public-en.wav" >> $env:GITHUB_ENV
+          "SMART_TEST_RU_WAV=$PWD\fixtures\smart-public-ru.wav" >> $env:GITHUB_ENV
+      - name: Set up signed virtual microphone
+        shell: pwsh
+        run: ./scripts/vm_python_audio_setup.ps1
+      - name: Live dictation through installed executable
+        shell: pwsh
+        run: |
+          python -m pip install numpy sounddevice pywin32
+          python scripts/qa_python_live.py
+          if ($LASTEXITCODE) {throw "Live GUI test failed: $LASTEXITCODE"}
+      - name: Uninstall candidate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:SMART_PYTHON_INSTALL) {
+            $uninstall=Join-Path $env:SMART_PYTHON_INSTALL 'unins000.exe'
+            if (Test-Path $uninstall) {
+              $p=Start-Process $uninstall -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+              if ($p.ExitCode -ne 0) {throw 'Uninstall failed'}
+            }
+          }

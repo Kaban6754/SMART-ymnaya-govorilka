@@ -68,6 +68,35 @@ def main() -> int:
     _setup_logging()
     log = logging.getLogger("voicetype")
 
+    if "--self-test" in sys.argv[1:]:
+        import numpy as np
+        from voicetype.config import AppConfig
+        from voicetype.ui.settings_dialog import SettingsDialog
+        from voicetype.core.tinyasr import TinyASRWorker
+        app = QApplication(sys.argv)
+        worker = TinyASRWorker(PROJECT_DIR)
+        try:
+            worker.warm()
+            assert worker.recognize(np.zeros(16000, dtype=np.float32), "ru")[0] == ""
+            dialog = SettingsDialog(AppConfig(), "Telegram TinyASR • CPU")
+            dialog.show()
+            app.processEvents()
+            capture = next((v.split("=", 1)[1] for v in sys.argv if v.startswith("--capture-dir=")), "")
+            if capture:
+                from PySide6.QtWidgets import QTabWidget
+                directory = Path(capture)
+                directory.mkdir(parents=True, exist_ok=True)
+                tabs = dialog.findChild(QTabWidget)
+                for i in range(tabs.count()):
+                    tabs.setCurrentIndex(i)
+                    app.processEvents()
+                    if not dialog.grab().save(str(directory / f"python-page-{i}.png")):
+                        raise RuntimeError("Screenshot failed")
+            dialog.close()
+            app.processEvents()
+            return 0
+        finally:
+            worker.close()
     is_restarting = "--restarting" in sys.argv[1:]
     mutex = _acquire_single_instance_mutex(wait_seconds=8.0 if is_restarting else 0.0)
     if mutex is None:

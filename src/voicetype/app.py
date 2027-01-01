@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
 from voicetype.config import APP_DIR, IS_FROZEN, AppConfig
+from voicetype.core.extras import History, Profiles
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
     get_foreground_hwnd,
@@ -20,6 +21,7 @@ from voicetype.system.text_input import (
     inject_text,
     is_valid_target_hwnd,
     set_autostart,
+    focus_hwnd, app_basename, native_password_field, inject_unicode, voice_command,
 )
 from voicetype.core.speech import WhisperTranscriber
 from voicetype.ui.floating_button import FloatingMicButton
@@ -56,6 +58,16 @@ class VoiceController(QObject):
         self._app = app
         self._config = AppConfig.load()
         self._history: List[str] = []
+        try:
+            self._saved_history = History(APP_DIR / "history-python.json", self._config.history_enabled, self._config.history_days)
+        except (OSError, ValueError):
+            self._config.history_enabled = False
+            self._saved_history = History(APP_DIR / "history-python.json")
+        self._cancel = threading.Event()
+        self._record_target = 0
+        self._record_focus = 0
+        self._record_app = ""
+        self._record_private = False
         self._state: str = "loading"
         self._target_hwnd: Optional[int] = None
         self._settings_dialog: Optional[SettingsDialog] = None
@@ -181,6 +193,7 @@ class VoiceController(QObject):
 
     def _set_ui_state(self, state: str, short_msg: str = "", flash_ms: int = 0) -> None:
         self._state = state
+        log.info("State: %s", state)
         self._floating.set_state(state, short_msg, flash_ms=flash_ms)
         self._sync_floating_visibility()
 
@@ -321,7 +334,17 @@ class VoiceController(QObject):
 
         # Snapshot the external window's layout at the start of this utterance.
         self._track_external_foreground()
+        self._record_target = self._target_hwnd or 0
+        if not is_valid_target_hwnd(self._record_target, self._own_hwnds()) or get_foreground_hwnd() != self._record_target:
+            self._set_ui_state("error", "Выберите поле ввода", flash_ms=2200)
+            return
+        self._record_focus = focus_hwnd(self._record_target)
+        self._record_private = native_password_field(self._record_focus)
+        self._record_app = app_basename(self._record_target) if not self._record_private and (self._config.profiles_enabled or self._config.history_enabled) else ""
+        self._cancel = threading.Event()
         self._recording_language = resolve_dictation_language(self._config.language, self._target_hwnd)
+        if self._config.language == "keyboard_layout" and self._recording_language == "auto":
+            self._recording_language = self._config.priority_language
         self._floating.set_language(self._recording_language)
 
         try:
@@ -347,8 +370,13 @@ class VoiceController(QObject):
         self._set_ui_state("recording")
 
     def cancel_recording(self) -> None:
+        if self._transcribing:
+            self._cancel.set()
+            self._set_ui_state("transcribing", "Отмена...")
+            return
         if not self._recorder.is_recording:
             return
+        self._cancel.set()
         self._recorder.cancel()
         self._set_ui_state("idle")
 
@@ -370,6 +398,7 @@ class VoiceController(QObject):
 
         lang = self._recording_language
         prompt = self._config.initial_prompt
+        cancel = self._cancel
 
         def worker() -> None:
             try:
@@ -385,7 +414,7 @@ class VoiceController(QObject):
                         self._transcriber.wait_until_loaded()
                     self._sig_transcription_status.emit("Распознаю")
 
-                res = self._transcriber.transcribe(audio, language=lang, initial_prompt=prompt)
+                res = self._transcriber.transcribe(audio, language=lang, initial_prompt=prompt, cancel=cancel)
                 self._sig_transcription_done.emit(res.text, res.elapsed_sec, res.language)
             except Exception as exc:
                 log.exception("Transcription error")
@@ -418,34 +447,50 @@ class VoiceController(QObject):
     def _on_transcription_done(self, text: str, elapsed: float, lang: str) -> None:
         self._transcribing = False
         self._last_activity = time.monotonic()
-        if not text:
+        if self._cancel.is_set():
             self._set_ui_state("idle")
             return
-
-        log.info("Transcribed in %.2fs (lang=%s, chars=%d)", elapsed, lang or "auto", len(text))
-        self._add_history(text)
-
+        if not text:
+            self._set_ui_state("error", "Речь не обнаружена", flash_ms=1800)
+            return
         cfg = self._config
-        target = self._target_hwnd
-        own = self._own_hwnds()
-
-        def do_paste() -> None:
-            inject_text(
-                text,
-                auto_enter=cfg.auto_enter,
-                trailing_space=cfg.trailing_space,
-                restore_clipboard=cfg.restore_clipboard,
-                paste_delay_ms=cfg.paste_delay_ms,
-                target_hwnd=target,
-                own_hwnds=own,
-            )
-
-        threading.Thread(target=do_paste, daemon=True).start()
-        play_cue("done", self._config.sound_effects)
+        target, focus = self._record_target, self._record_focus
+        if (get_foreground_hwnd() != target or focus_hwnd(target) != focus
+                or not is_valid_target_hwnd(target, self._own_hwnds())):
+            self._set_ui_state("error", "Фокус изменился", flash_ms=1800)
+            return
+        try:
+            if cfg.voice_commands and not self._record_private and voice_command(text, target):
+                self._set_ui_state("done", "Команда выполнена", flash_ms=1300)
+                return
+            if cfg.profiles_enabled and not self._record_private:
+                path = APP_DIR / "profiles-python.txt"
+                if path.exists():
+                    if path.stat().st_size > 65536:
+                        raise ValueError("Dictionary exceeds 64 KiB")
+                    text = Profiles(path.read_text(encoding="utf-8-sig")).apply(text, self._record_app)
+            if not inject_unicode(text, target, focus, trailing_space=cfg.trailing_space,
+                                  auto_enter=cfg.auto_enter, cancel=self._cancel):
+                self._set_ui_state("error", "Вставка отменена", flash_ms=2000)
+                return
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._set_ui_state("error", str(exc)[:65], flash_ms=2600)
+            return
+        if not self._record_private:
+            self._add_history(text)
+            try:
+                self._saved_history.record(text, self._record_app)
+            except OSError:
+                self._tray.showMessage(APP_NAME, "Не удалось сохранить историю")
+        log.info("Transcribed in %.2fs (lang=%s, chars=%d)", elapsed, lang or "auto", len(text))
+        play_cue("done", cfg.sound_effects)
         self._set_ui_state("done", "Вставлено", flash_ms=1300)
 
     def _on_transcription_error(self, err: str) -> None:
         self._transcribing = False
+        if self._cancel.is_set():
+            self._set_ui_state("idle")
+            return
         play_cue("error", self._config.sound_effects)
         self._set_ui_state("error", "Ошибка ИИ", flash_ms=2600)
         self._tray.showMessage(
@@ -455,11 +500,15 @@ class VoiceController(QObject):
             4000,
         )
 
+    def _clear_recent_history(self):
+        self._history.clear()
+        self._tray.update_history([])
+
     def _add_history(self, text: str) -> None:
         if text in self._history:
             self._history.remove(text)
         self._history.insert(0, text)
-        self._history = self._history[:12]
+        self._history = self._history[:(12 if self._config.history_enabled else 1)]
         self._tray.update_history(self._history)
         if not self._fg_timer.isActive():
             self._fg_timer.start()
@@ -648,13 +697,17 @@ class VoiceController(QObject):
             self._settings_dialog.activateWindow()
             return
 
+        if self._transcribing:
+            self.cancel_recording()
+            return
         if self._recorder.is_recording:
             self.cancel_recording()
         self._hotkeys.set_paused(True)
-        dlg = SettingsDialog(self._config, self._transcriber.backend_label)
+        dlg = SettingsDialog(self._config, self._transcriber.backend_label, history=self._saved_history)
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
+        dlg.history_cleared.connect(self._clear_recent_history)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
         dlg.finished.connect(self._on_settings_closed)
         dlg.show()
@@ -672,6 +725,14 @@ class VoiceController(QObject):
         new_cfg.floating_x = self._config.floating_x
         new_cfg.floating_y = self._config.floating_y
         self._config = new_cfg
+        try:
+            self._saved_history.configure(new_cfg.history_enabled, new_cfg.history_days)
+        except (OSError, ValueError):
+            new_cfg.history_enabled = False
+            self._saved_history.configure(False, new_cfg.history_days)
+        if not new_cfg.history_enabled:
+            self._history = self._history[:1]
+            self._tray.update_history(self._history)
         self._config.save()
 
         self._hotkeys.update(new_cfg.hotkey, new_cfg.trigger_mode)
@@ -704,7 +765,9 @@ class VoiceController(QObject):
         self._fg_timer.stop()
         self._idle_timer.stop()
         self._hotkeys.stop()
+        self._cancel.set()
         self._recorder.cancel()
+        self._transcriber.unload()
         self._tray.hide()
         self._floating.close()
         self._app.quit()

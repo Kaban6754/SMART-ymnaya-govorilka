@@ -18,3 +18,10 @@ config.tmp
 voicetype.log*
 
 vulkan_runtime/
+
+# Private Python edition state and bundled worker
+history-python.json
+history-python.tmp
+profiles-python.txt
+profiles-python.tmp
+tinyasr_runtime/

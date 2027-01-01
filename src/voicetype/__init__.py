@@ -1,5 +1,5 @@
 """VoiceType — offline GPU voice typing for Windows."""
 
 APP_NAME = "SMART ymnaya govorilka"
-APP_VERSION = "1.4.8"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = ""  # Updates are disabled until the fork publishes its own releases.

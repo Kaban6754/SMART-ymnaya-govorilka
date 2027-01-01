@@ -7,7 +7,7 @@ from typing import Optional
 
 import numpy as np
 import sounddevice as sd
-from pynput import keyboard as pynput_kb
+from pynput import keyboard as pynput_kb, mouse as pynput_mouse
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,12 +21,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QVBoxLayout,
+    QVBoxLayout, QTabWidget, QWidget, QListWidget, QPlainTextEdit, QSpinBox, QApplication, QScrollArea,
 )
 
 from voicetype import APP_NAME, APP_VERSION
 from voicetype.core.audio import list_input_devices
-from voicetype.config import AppConfig
+from voicetype.config import AppConfig, APP_DIR
+from voicetype.core.extras import Profiles
 from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
@@ -149,6 +150,7 @@ QProgressBar::chunk {
 """
 
 MODELS = [
+    ("tinyasr", "Telegram TinyASR — быстрый офлайн RU/EN/UK (CPU)"),
     ("large-v3-turbo", "large-v3-turbo — Лучшая точность RU/EN (~1.5 ГБ, реком.)"),
     ("medium", "medium — Высокая точность (~1.5 ГБ)"),
     ("small", "small — Быстрая компактная (~500 МБ)"),
@@ -163,7 +165,7 @@ DEVICES = [
 ]
 
 LANGUAGES = [
-    ("keyboard_layout", "По раскладке клавиатуры (RU / EN)"),
+    ("keyboard_layout", "По раскладке клавиатуры (RU / EN / UK)"),
     ("auto", "Автоопределение (приоритет Русский / English)"),
     ("ru_en", "Только Русский и English (без других языков)"),
     ("ru", "Русский"),
@@ -178,6 +180,7 @@ LANGUAGES = [
 MODES = [
     ("hold", "Удержание — пока держишь клавишу, идёт запись"),
     ("toggle", "Переключение — нажал раз (старт), второй раз (стоп)"),
+    ("double_tap", "Двойное нажатие — старт/стоп"),
 ]
 
 FLOATING_MODES = [
@@ -264,19 +267,23 @@ class SettingsDialog(QDialog):
     config_saved = Signal(object)
     uninstall_requested = Signal(bool, bool)  # (remove_models, remove_app_dir)
     check_updates_requested = Signal()
+    history_cleared = Signal()
     _captured_hotkey_sig = Signal(str)
 
-    def __init__(self, config: AppConfig, backend_label: str, parent=None) -> None:
+    def __init__(self, config: AppConfig, backend_label: str, parent=None, history=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} — Настройки")
         self.setModal(True)
-        self.setMinimumWidth(520)
-        self.setStyleSheet(DARK_STYLE)
+        self.setMinimumWidth(720)
+        self.resize(880, 720)
+        self.setStyleSheet(DARK_STYLE + """QTabWidget::pane {border:1px solid #343438;} QTabBar::tab {background:#202427;color:#cbd5e1;padding:12px 22px;} QTabBar::tab:selected {background:#21453c;color:#b1fce5;} QPlainTextEdit,QListWidget,QSpinBox {background:#19191b;color:#f1f5f9;border:1px solid #3b3b40;padding:6px;}""")
 
         self._config = copy.deepcopy(config)
         self._hotkey_value = config.hotkey
         self._capturing = False
         self._capture_listener: Optional[pynput_kb.Listener] = None
+        self._mouse_capture = None
+        self._history = history
         self._capture_pressed: set[str] = set()
         self._capture_best: set[str] = set()
 
@@ -300,11 +307,27 @@ class SettingsDialog(QDialog):
         header_row.addStretch(1)
         header_row.addWidget(ver)
         root.addLayout(header_row)
+        tabs = QTabWidget()
+        root.addWidget(tabs, 1)
+        general_page, output_page, history_page, labs_page = (QWidget() for _ in range(4))
+        for page, title in zip((general_page, output_page, history_page, labs_page),
+                               ("Основные / General", "Вставка / Output", "История / History", "Лаборатория / Labs")):
+            if page is general_page or page is output_page:
+                scroll = QScrollArea()
+                scroll.setWidgetResizable(True)
+                scroll.setWidget(page)
+                tabs.addTab(scroll, title)
+            else:
+                tabs.addTab(page, title)
+        general = QVBoxLayout(general_page)
+        output = QVBoxLayout(output_page)
+        hist = QVBoxLayout(history_page)
+        labs = QVBoxLayout(labs_page)
 
         # --- Section 1: Controls ---
         sec1 = QLabel("УПРАВЛЕНИЕ И ГОРЯЧАЯ КЛАВИША")
         sec1.setObjectName("SectionLabel")
-        root.addWidget(sec1)
+        general.addWidget(sec1)
 
         card1 = QFrame()
         card1.setObjectName("Card")
@@ -326,6 +349,7 @@ class SettingsDialog(QDialog):
             ("ctrl_r", "Правый Ctrl"),
             ("alt_r", "Правый Alt"),
             ("f9", "F9"),
+            ("mouse_x1", "Mouse 4"), ("mouse_x2", "Mouse 5"),
             ("ctrl+shift+space", "Ctrl+Shift+Пробел"),
         ]:
             b = QPushButton(label)
@@ -348,12 +372,12 @@ class SettingsDialog(QDialog):
         self._select_combo_data(self._floating_mode_combo, cur_fmode)
         form1.addRow("Плавающая кнопка:", self._floating_mode_combo)
 
-        root.addWidget(card1)
+        general.addWidget(card1)
 
         # --- Section 2: Microphone ---
         sec2 = QLabel("МИКРОФОН")
         sec2.setObjectName("SectionLabel")
-        root.addWidget(sec2)
+        general.addWidget(sec2)
 
         card2 = QFrame()
         card2.setObjectName("Card")
@@ -384,12 +408,12 @@ class SettingsDialog(QDialog):
         test_row.addWidget(self._mic_test_btn)
         form2.addRow("Уровень звука:", test_row)
 
-        root.addWidget(card2)
+        general.addWidget(card2)
 
         # --- Section 3: Whisper Recognition ---
-        sec3 = QLabel("РАСПОЗНАВАНИЕ РЕЧИ (WHISPER)")
+        sec3 = QLabel("РАСПОЗНАВАНИЕ РЕЧИ")
         sec3.setObjectName("SectionLabel")
-        root.addWidget(sec3)
+        general.addWidget(sec3)
 
         card3 = QFrame()
         card3.setObjectName("Card")
@@ -401,7 +425,7 @@ class SettingsDialog(QDialog):
         for val, label in MODELS:
             self._model_combo.addItem(label, val)
         self._select_combo_data(self._model_combo, config.model_size)
-        form3.addRow("Модель Whisper:", self._model_combo)
+        form3.addRow("Модель:", self._model_combo)
 
         self._device_combo = QComboBox()
         for val, label in DEVICES:
@@ -414,6 +438,11 @@ class SettingsDialog(QDialog):
             self._lang_combo.addItem(label, val)
         self._select_combo_data(self._lang_combo, config.language)
         form3.addRow("Язык речи:", self._lang_combo)
+        self._priority_combo = QComboBox()
+        for val, label in (("ru","Русский"),("en","English"),("uk","Українська"),("auto","Авто")):
+            self._priority_combo.addItem(label,val)
+        self._select_combo_data(self._priority_combo,config.priority_language)
+        form3.addRow("При неизвестной раскладке:",self._priority_combo)
 
         self._prompt_edit = QLineEdit(config.initial_prompt)
         self._prompt_edit.setPlaceholderText("Необязательно: имена, термины, ники (через запятую)")
@@ -423,14 +452,21 @@ class SettingsDialog(QDialog):
         for mins, label in IDLE_UNLOAD_OPTIONS:
             self._idle_unload_combo.addItem(label, mins)
         self._select_combo_data(self._idle_unload_combo, config.idle_unload_minutes)
-        form3.addRow("Освобождать VRAM:", self._idle_unload_combo)
+        form3.addRow("Освобождать память:", self._idle_unload_combo)
+        def model_changed():
+            tiny = self._model_combo.currentData() == "tinyasr"
+            self._device_combo.setEnabled(not tiny)
+            self._prompt_edit.setEnabled(not tiny)
+        self._model_combo.currentIndexChanged.connect(model_changed)
+        model_changed()
 
-        root.addWidget(card3)
+        general.addWidget(card3)
+        general.addStretch(1)
 
         # --- Section 4: Insertion & System ---
         sec4 = QLabel("ВСТАВКА ТЕКСТА И СИСТЕМА")
         sec4.setObjectName("SectionLabel")
-        root.addWidget(sec4)
+        output.addWidget(sec4)
 
         card4 = QFrame()
         card4.setObjectName("Card")
@@ -462,7 +498,73 @@ class SettingsDialog(QDialog):
         self._updates_cb.setChecked(config.auto_check_updates)
         v4.addWidget(self._updates_cb)
 
-        root.addWidget(card4)
+        output.addWidget(card4)
+        self._restore_clip_cb.setChecked(True)
+        self._restore_clip_cb.setEnabled(False)
+        self._restore_clip_cb.setText("Unicode-вставка: буфер обмена не изменяется")
+        output.addStretch(1)
+
+        self._hist_enable = QCheckBox("Сохранять историю локально / Save history locally")
+        self._hist_enable.setChecked(config.history_enabled)
+        hist.addWidget(self._hist_enable)
+        retention_row = QHBoxLayout()
+        retention_row.addWidget(QLabel("Хранить (дней) / Retention (days)"))
+        self._hist_days = QSpinBox()
+        self._hist_days.setRange(1, 90)
+        self._hist_days.setValue(config.history_days)
+        retention_row.addWidget(self._hist_days)
+        retention_row.addStretch(1)
+        hist.addLayout(retention_row)
+        self._hist_search = QLineEdit()
+        self._hist_search.setPlaceholderText("Поиск по тексту и приложению / Search")
+        self._hist_list = QListWidget()
+        hist.addWidget(self._hist_search)
+        hist.addWidget(self._hist_list, 1)
+        hist_buttons = QHBoxLayout()
+        copy_history = QPushButton("Копировать / Copy")
+        clear_history = QPushButton("Очистить / Clear")
+        hist_buttons.addWidget(copy_history)
+        hist_buttons.addWidget(clear_history)
+        hist.addLayout(hist_buttons)
+        def refresh_history():
+            self._hist_list.clear()
+            if self._history is not None and self._hist_enable.isChecked():
+                for entry in self._history.search(self._hist_search.text()):
+                    self._hist_list.addItem(entry["text"] + ("  ·  " + entry["app"] if entry.get("app") else ""))
+                    self._hist_list.item(self._hist_list.count()-1).setData(Qt.ItemDataRole.UserRole, entry["text"])
+        self._hist_search.textChanged.connect(refresh_history)
+        self._hist_enable.toggled.connect(refresh_history)
+        def copy_entry():
+            item = self._hist_list.currentItem()
+            if item is not None:
+                QApplication.clipboard().setText(item.data(Qt.ItemDataRole.UserRole))
+        copy_history.clicked.connect(copy_entry)
+        def clear_entries():
+            if self._history is not None and QMessageBox.question(self, APP_NAME, "Удалить сохранённую историю? / Clear saved history?") == QMessageBox.StandardButton.Yes:
+                self._history.clear()
+                self.history_cleared.emit()
+                refresh_history()
+        clear_history.clicked.connect(clear_entries)
+        refresh_history()
+        hist.addWidget(QLabel("История отключена по умолчанию. Аудио не сохраняется. / Off by default. No audio saved."))
+
+        self._profiles_cb = QCheckBox("Словарь и профили приложений / Dictionary & app profiles")
+        self._profiles_cb.setChecked(config.profiles_enabled)
+        self._commands_cb = QCheckBox("Голосовые команды / Voice commands")
+        self._commands_cb.setChecked(config.voice_commands)
+        labs.addWidget(self._profiles_cb)
+        labs.addWidget(self._commands_cb)
+        labs.addWidget(QLabel("Только префикс Команда / Command: Calculator, Notepad, Settings, minimize/maximize/restore."))
+        self._dictionary = QPlainTextEdit()
+        path = APP_DIR / "profiles-python.txt"
+        try:
+            if path.exists() and path.stat().st_size <= 65536:
+                self._dictionary.setPlainText(path.read_text(encoding="utf-8-sig"))
+        except OSError:
+            pass
+        self._dictionary.setPlaceholderText("[global]\nджи ти три => GT3\n[notepad.exe]\nэл эм ю => LMU")
+        labs.addWidget(QLabel("Формат: фраза => замена; [имя.exe] для отдельных приложений"))
+        labs.addWidget(self._dictionary, 1)
 
         # Buttons
         btn_row = QHBoxLayout()
@@ -573,6 +675,13 @@ class SettingsDialog(QDialog):
         self._capture_listener = pynput_kb.Listener(on_press=on_press, on_release=on_release)
         self._capture_listener.daemon = True
         self._capture_listener.start()
+        def click(x, y, button, pressed):
+            token = {"x1":"mouse_x1", "x2":"mouse_x2"}.get(getattr(button, "name", ""))
+            if token:
+                (on_press if pressed else on_release)(token)
+        self._mouse_capture = pynput_mouse.Listener(on_click=click)
+        self._mouse_capture.daemon = True
+        self._mouse_capture.start()
 
     def _finish_hotkey_capture(self, combo: str) -> None:
         self._stop_hotkey_capture()
@@ -582,6 +691,9 @@ class SettingsDialog(QDialog):
 
     def _stop_hotkey_capture(self) -> None:
         self._capturing = False
+        if self._mouse_capture is not None:
+            self._mouse_capture.stop()
+            self._mouse_capture = None
         self._hotkey_btn.setObjectName("")
         self._refresh_widget_style(self._hotkey_btn)
         if self._capture_listener is not None:
@@ -664,6 +776,7 @@ class SettingsDialog(QDialog):
         self._config.model_size = self._model_combo.currentData()
         self._config.device = self._device_combo.currentData()
         self._config.language = self._lang_combo.currentData()
+        self._config.priority_language = self._priority_combo.currentData()
         self._config.initial_prompt = self._prompt_edit.text().strip()
         self._config.idle_unload_minutes = int(self._idle_unload_combo.currentData() or 0)
         self._config.auto_enter = self._auto_enter_cb.isChecked()
@@ -672,6 +785,24 @@ class SettingsDialog(QDialog):
         self._config.sound_effects = self._sounds_cb.isChecked()
         self._config.autostart = self._autostart_cb.isChecked()
         self._config.auto_check_updates = self._updates_cb.isChecked()
+        self._config.history_enabled = self._hist_enable.isChecked()
+        self._config.history_days = self._hist_days.value()
+        self._config.profiles_enabled = self._profiles_cb.isChecked()
+        self._config.voice_commands = self._commands_cb.isChecked()
+        source = self._dictionary.toPlainText()
+        try:
+            Profiles(source)
+            path = APP_DIR / "profiles-python.txt"
+            if source or path.exists():
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(source, encoding="utf-8")
+                tmp.replace(path)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        if self._config.model_size == "tinyasr" and self._config.language not in ("keyboard_layout", "auto", "auto_all", "ru_en", "ru", "en", "uk"):
+            QMessageBox.warning(self, APP_NAME, "TinyASR: выберите RU, EN, UK или авто.")
+            return
 
         self.config_saved.emit(self._config)
         self.accept()
