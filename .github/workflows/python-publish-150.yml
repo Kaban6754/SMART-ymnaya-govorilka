@@ -1,0 +1,23 @@
+name: Publish verified Python 1.5.0
+on:
+  push:
+    branches:
+      - release/python-1.5.0
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'Kaban6754/SMART-ymnaya-govorilka' && github.ref == 'refs/heads/release/python-1.5.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish only the previously verified candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish_python_150.sh
