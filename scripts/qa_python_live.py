@@ -7,6 +7,7 @@ import time
 import wave
 from pathlib import Path
 import subprocess
+import threading
 
 import numpy as np
 import sounddevice as sd
@@ -94,18 +95,71 @@ def key(vk, up=False):
     extra = 1 if vk == 0xA3 else 0
     win32api.keybd_event(vk, 0, (win32con.KEYEVENTF_KEYUP if up else 0) | extra, 0)
 
-def play(path, gain):
-    with wave.open(str(path), "rb") as f:
-        assert f.getframerate() == 16000 and f.getsampwidth() == 2 and f.getnchannels() == 1
-        data = np.frombuffer(f.readframes(f.getnframes()), dtype="<i2").astype(np.float32)/32768
-    rate = int(devices[output]["default_samplerate"])
-    n = round(len(data) * rate / 16000)
-    samples = np.interp(np.linspace(0, len(data)-1, n), np.arange(len(data)), data).astype(np.float32) * gain
-    samples = np.concatenate((np.zeros(rate//2), samples, np.zeros(rate)))
-    stereo = np.repeat(samples.reshape(-1,1),2,axis=1).astype(np.float32)
-    sd.play(stereo if devices[output]["max_output_channels"] >= 2 else stereo[:, :1], rate, device=output, blocking=True)
+# Keep a single render stream open across the full session. On Server 2022,
+# reopening the MME render endpoint while the app is recording can return
+# PaErrorCode -9985 even after the preceding dictation succeeded.
+class VirtualPlayback:
+    def __init__(self):
+        self.rate = int(devices[output]["default_samplerate"])
+        self.channels = min(2, int(devices[output]["max_output_channels"]))
+        self.lock = threading.Lock()
+        self.done = threading.Event()
+        self.buffer = None
+        self.position = 0
+        self.stream = None
+        for attempt in range(10):
+            try:
+                self.stream = sd.OutputStream(device=output, samplerate=self.rate,
+                                              channels=self.channels, dtype="float32",
+                                              callback=self.callback)
+                self.stream.start()
+                break
+            except sd.PortAudioError as exc:
+                if self.stream is not None:
+                    self.stream.close()
+                    self.stream = None
+                if attempt == 9:
+                    raise
+                print("Waiting for test render endpoint:", repr(exc), flush=True)
+                time.sleep(.5)
+
+    def callback(self, outdata, frames, _time, status):
+        outdata.fill(0)
+        with self.lock:
+            if self.buffer is None:
+                return
+            remaining = min(frames, len(self.buffer)-self.position)
+            outdata[:remaining] = self.buffer[self.position:self.position+remaining]
+            self.position += remaining
+            if self.position == len(self.buffer):
+                self.buffer = None
+                self.done.set()
+
+    def play(self, path, gain):
+        with wave.open(str(path), "rb") as f:
+            assert f.getframerate() == 16000 and f.getsampwidth() == 2 and f.getnchannels() == 1
+            data = np.frombuffer(f.readframes(f.getnframes()), dtype="<i2").astype(np.float32)/32768
+        n = round(len(data) * self.rate / 16000)
+        samples = np.interp(np.linspace(0, len(data)-1, n), np.arange(len(data)), data).astype(np.float32) * gain
+        samples = np.concatenate((np.zeros(self.rate//2), samples, np.zeros(self.rate)))
+        payload = np.repeat(samples.reshape(-1,1), self.channels, axis=1).astype(np.float32)
+        with self.lock:
+            self.done.clear()
+            self.position = 0
+            self.buffer = payload
+        assert wait(lambda: self.done.is_set(), len(payload)/self.rate+10), "Test render stream stalled"
+        assert self.stream.active, "Test render stream stopped"
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.stop()
+            self.stream.close()
+
+
+player = None
 
 try:
+    player = VirtualPlayback()
     for binding, vk in (("f7", 0x76), ("ctrl_r", 0xA3)):
         config = {"hotkey":binding, "trigger_mode":"hold", "language":"keyboard_layout",
                   "input_device":mic, "input_device_name":devices[mic]["name"], "model_size":"tinyasr",
@@ -129,7 +183,7 @@ try:
                 key(vk)
                 try:
                     assert wait(lambda: state("recording"),5), "Hotkey did not start recording"
-                    play(os.environ[f"SMART_TEST_{lang}_WAV"],gain)
+                    player.play(os.environ[f"SMART_TEST_{lang}_WAV"],gain)
                 finally:
                     key(vk,True)
                 assert wait(lambda: expected.casefold() in win32gui.GetWindowText(hwnd).casefold(),30), f"Dictation failed ({binding}, {lang}, {gain})"
@@ -156,4 +210,6 @@ try:
                 child.terminate()
                 child.wait(timeout=10)
 finally:
+    if player is not None:
+        player.close()
     win32gui.DestroyWindow(hwnd)
