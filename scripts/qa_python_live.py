@@ -33,7 +33,7 @@ def wait(predicate, seconds):
 devices = sd.query_devices()
 mic = next(i for i, d in enumerate(devices) if d["max_input_channels"] and "cable output" in d["name"].lower())
 output = next(i for i, d in enumerate(devices) if d["max_output_channels"] and "cable input" in d["name"].lower())
-print("Virtual devices:", mic, output, flush=True)
+print("Virtual devices:", mic, output, devices[mic], devices[output], flush=True)
 hwnd = win32gui.CreateWindowEx(0, "EDIT", "", win32con.WS_POPUP | win32con.WS_VISIBLE | win32con.WS_BORDER | win32con.ES_MULTILINE,100,100,650,300,0,0,win32api.GetModuleHandle(None),None)
 
 def state(name):
@@ -58,7 +58,7 @@ def play(path, gain):
     samples = np.interp(np.linspace(0, len(data)-1, n), np.arange(len(data)), data).astype(np.float32) * gain
     samples = np.concatenate((np.zeros(rate//2), samples, np.zeros(rate)))
     stereo = np.repeat(samples.reshape(-1,1),2,axis=1).astype(np.float32)
-    sd.play(stereo, rate, device=output, blocking=True)
+    sd.play(stereo if devices[output]["max_output_channels"] >= 2 else stereo[:, :1], rate, device=output, blocking=True)
 
 try:
     for binding, vk in (("f7", 0x76), ("ctrl_r", 0xA3)):
@@ -102,7 +102,13 @@ try:
             assert not win32gui.GetWindowText(hwnd)
             print("Cancellation verified",binding,flush=True)
         finally:
-            child.terminate()
-            child.wait(timeout=10)
+            try:
+                # The VM only contains test inputs. App logging contains no raw speech/text.
+                log_path = base / "voicetype.log"
+                if log_path.is_file():
+                    print("APP LOG:", log_path.read_text(encoding="utf-8", errors="replace"), flush=True)
+            finally:
+                child.terminate()
+                child.wait(timeout=10)
 finally:
     win32gui.DestroyWindow(hwnd)

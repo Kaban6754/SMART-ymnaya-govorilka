@@ -276,7 +276,7 @@ class SettingsDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(720)
         self.resize(880, 720)
-        self.setStyleSheet(DARK_STYLE + """QTabWidget::pane {border:1px solid #343438;} QTabBar::tab {background:#202427;color:#cbd5e1;padding:12px 22px;} QTabBar::tab:selected {background:#21453c;color:#b1fce5;} QPlainTextEdit,QListWidget,QSpinBox {background:#19191b;color:#f1f5f9;border:1px solid #3b3b40;padding:6px;}""")
+        self.setStyleSheet(DARK_STYLE + """QTabWidget::pane {border:1px solid #343438;background:#141416;} QScrollArea {background:#141416;border:0;} QWidget#SettingsPage {background:#141416;} QScrollBar:vertical {background:#141416;width:11px;} QScrollBar::handle:vertical {background:#41474a;border-radius:5px;min-height:24px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;} QTabBar::tab {background:#202427;color:#cbd5e1;padding:12px 22px;} QTabBar::tab:selected {background:#21453c;color:#b1fce5;} QPlainTextEdit,QListWidget,QSpinBox {background:#19191b;color:#f1f5f9;border:1px solid #3b3b40;padding:6px;}""")
 
         self._config = copy.deepcopy(config)
         self._hotkey_value = config.hotkey
@@ -312,6 +312,8 @@ class SettingsDialog(QDialog):
         general_page, output_page, history_page, labs_page = (QWidget() for _ in range(4))
         for page, title in zip((general_page, output_page, history_page, labs_page),
                                ("Основные / General", "Вставка / Output", "История / History", "Лаборатория / Labs")):
+            page.setObjectName("SettingsPage")
+            page.setAutoFillBackground(True)
             if page is general_page or page is output_page:
                 scroll = QScrollArea()
                 scroll.setWidgetResizable(True)
@@ -456,6 +458,7 @@ class SettingsDialog(QDialog):
         def model_changed():
             tiny = self._model_combo.currentData() == "tinyasr"
             self._device_combo.setEnabled(not tiny)
+            self._device_combo.setToolTip("TinyASR использует CPU" if tiny else "")
             self._prompt_edit.setEnabled(not tiny)
         self._model_combo.currentIndexChanged.connect(model_changed)
         model_changed()

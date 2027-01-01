@@ -148,6 +148,9 @@ begin
     CudaDir := ExpandConstant('{app}\cuda_libs');
     VulkanDir := ExpandConstant('{app}\vulkan_runtime');
 
+    if UninstallSilent then
+      Exit;
+
     if MsgBox(
       'Удалить также скачанные модели Whisper и библиотеки CUDA/Vulkan (чтобы полностью освободить место на диске)?',
       mbConfirmation,
